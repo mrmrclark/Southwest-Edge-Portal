@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-11-25 loi-side';
+const APP_BUILD = '2026-12-04 todo-site';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -14910,10 +14910,27 @@ function todoLinkTarget(td){
   const d = td.dealId ? (c.deals||[]).find(x=>x.id===td.dealId) : null;
   return {listId, c, d};
 }
+// 2026-12-04: the To-Do can arrive before its brand-new deal (someone creates a site and
+// assigns a To-Do a minute later) — fetch the missing deal once, then redraw.
+const _todoDealFetching = {};
+function todoFetchMissingDeal(td, c){
+  if(!td.dealId || _todoDealFetching[td.dealId]) return;
+  _todoDealFetching[td.dealId] = true;
+  (async ()=>{
+    try{
+      const { data, error } = await supabaseClient.from('deals').select('*').eq('id', td.dealId).maybeSingle();
+      if(error || !data) return;
+      const d = dealRowToLocal(data);
+      if(!(c.deals||[]).some(x=>x.id===d.id)){ c.deals = c.deals || []; c.deals.push(d); }
+      if(state.todoDetailModal && state.todoDetailModal.id===td.id) render();
+    }catch(e){ console.warn('todo deal fetch', e); }
+  })();
+}
 function todoLinkBarHtml(td){
   const t = todoLinkTarget(td); if(!t) return '';
+  if(td.dealId && !t.d) todoFetchMissingDeal(td, t.c);
   return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#FFF5EF;border:1px solid #F5D3C2;border-radius:10px;padding:8px 12px;margin-bottom:14px;font-size:13px;">
-    <span>📍 <b>${escapeHtml(t.c.name)}</b>${t.d ? ` &nbsp;›&nbsp; ${escapeHtml(t.d.name)}` : ''}</span>
+    <span>📍 <b>${escapeHtml(t.c.name)}</b>${t.d ? ` &nbsp;›&nbsp; <b>${escapeHtml(t.d.name)}</b>` : (td.dealId ? ` &nbsp;›&nbsp; <span style="color:var(--ink-soft);">loading site…</span>` : '')}</span>
     <span style="flex:1;"></span>
     ${t.d ? `<button class="btn sm" data-tdopen="deal">Open Deal</button>` : ''}
     <button class="btn secondary sm" data-tdopen="client">Open ${t.listId==='listings'?'Listing':'Client'}</button>
