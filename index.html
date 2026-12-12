@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-12-04 todo-site';
+const APP_BUILD = '2026-12-12 edgy-links';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -3418,6 +3418,7 @@ function smartListTodosRaw(key){
   const t = db.todos.filter(td=>{ const ty = td.type||'task'; return ty==='task' || ty==='checklist'; }); // missing/null type defaults to task
   const me = state.currentUser.id;
   { const slx = smartListsArr.find(x=>x.id===key);
+    if(slx && slEntityOf(slx)!=='todos') return [];
     if(slx && slx.isDefault && slIsEditedBuiltin(slx)) return slEvalList(t, slx.override.filter); }
   switch(key){
     // 2026-09-26 (Phase 5): Today Me = my single To-Dos due today or overdue, PLUS my
@@ -4703,6 +4704,318 @@ function slFilterOf(sl){ return sl.isDefault ? (sl.override && sl.override.filte
 function slIsHidden(sl){ const f = slFilterOf(sl); return !!(f && f.hidden); }
 function slIsEditedBuiltin(sl){ return sl.isDefault && sl.override && sl.override.filter && sl.override.filter.edited; }
 
+
+/* ---- SMART LISTS FOR EVERYTHING (2026-12-12, Michael) ----
+   A Smart List can now list Deals, Prospects, Clients/Listings or Contacts, not just To-Do's.
+   filter.entity = 'todos' (default) | 'deals' | 'prospects' | 'accounts' | 'contacts'.
+   Same AND/OR rule groups; each entity has its own field catalog, view options and rows.
+   The built-in All Deals / Archived Deals / CA Status lists become editable deal lists. */
+const SL_ENTITIES = [['todos',"To-Do's",'✅'],['deals','Deals','💼'],['prospects','Prospects (Listings)','🎯'],['accounts','Clients / Listings','🏢'],['contacts','Contacts','👤']];
+const SL_ENTITY_NOUN = {todos:"To-Do's", deals:'deals', prospects:'prospects', accounts:'Clients / Listings', contacts:'contacts'};
+const SL_BUILTIN_ENTITY = {allDeals:'deals', archivedDeals:'deals', caStatus:'deals'};
+SL_BUILTIN_RULES.allDeals = [[{f:'mine',op:'access'},{f:'stage',op:'isnot',v:'dead'},{f:'stage',op:'isnot',v:'prospect'},{f:'finished',op:'is',v:'no'}]];
+SL_BUILTIN_RULES.archivedDeals = [[{f:'mine',op:'access'},{f:'finished',op:'is',v:'yes'}]];
+SL_BUILTIN_RULES.caStatus = [[{f:'mine',op:'access'},{f:'side',op:'is',v:'clients'},{f:'caExec',op:'is',v:'no'},{f:'stage',op:'isnot',v:'dead'}]];
+const SL_PROSPECT_STAGES = [['contacted','Contacted'],['interested','Interested'],['notInterested','Not Interested'],['dead','Dead'],['prospect','Prospect'],['loi','LOI'],['signedLOI','Signed LOI'],['negotiating','Negotiating'],['inEscrow','In Escrow'],['signedLease','Signed Lease'],['closedEscrow','Closed Escrow']];
+const SL_STAGE_ORDER = ['signedLease','closedEscrow','inEscrow','negotiating','signedLOI','loi','prospect','interested','contacted','notInterested','dead',''];
+function slStageName(s){ const m = [...SL_DEAL_STAGES, ...SL_PROSPECT_STAGES].find(x=>x[0]===s); return m ? m[1] : (s ? s : 'No stage'); }
+function slEntityOf(sl){ if(!sl) return 'todos'; const f = slFilterOf(sl); if(f && f.entity) return f.entity; return SL_BUILTIN_ENTITY[sl.id] || 'todos'; }
+function slUsesEngine(sl){ // true when the new entity engine renders this list
+  if(!sl) return false; const e = slEntityOf(sl); if(e==='todos') return false;
+  if(sl.isDefault) return slIsEditedBuiltin(sl);
+  return true;
+}
+function slPeople(withNone){ const p = [['me','Me'], ...usersSortedByMe().filter(u=>u.id!==state.currentUser.id).map(u=>[u.id,u.name])]; if(withNone) p.push(['none','Nobody / not set']); return p; }
+function slFieldsFor(entity){
+  if(!entity || entity==='todos') return slFields();
+  const yesno = [['yes','Yes'],['no','No']];
+  const sides = [['clients','Clients (tenant / buyer rep)'],['listings','Listings (landlord / seller rep)']];
+  if(entity==='deals') return {
+    mine:{label:'Mine', group:'Who', ops:[['split',"I'm on the split",'none'],['tracker',"I'm the tracker",'none'],['either','on my split or I track it','none'],['access','I can see it','none']]},
+    tracker:{label:'Edge Tracker', group:'Who', ops:[['is','is','pick'],['isnot','is not','pick']], values:slPeople(true)},
+    splitHas:{label:'Split includes', group:'Who', ops:[['is','includes','pick'],['isnot','does not include','pick']], values:slPeople(false)},
+    noSplits:{label:'Splits', group:'Who', ops:[['none','none entered','none'],['notFull','don\'t add to 100%','none']]},
+    stage:{label:'Stage', group:'What', ops:[['is','is','pick'],['isnot','is not','pick']], values:SL_DEAL_STAGES},
+    side:{label:'Side', group:'What', ops:[['is','is','pick']], values:sides},
+    account:{label:'Client / Listing', group:'What', ops:[['is','is','acct'],['isnot','is not','acct']]},
+    dealType:{label:'Lease or Sale', group:'What', ops:[['is','is','pick']], values:[['lease','Lease'],['sale','Sale'],['blank','Not set']]},
+    finished:{label:'Finished (done & fully paid)', group:'What', ops:[['is','is','pick']], values:yesno},
+    complete:{label:'Open for Business / complete', group:'What', ops:[['is','is','pick']], values:yesno},
+    caExec:{label:'CA Executed', group:'CA', ops:[['is','is','pick']], values:yesno},
+    caExp:{label:'CA expiration', group:'CA', ops:[['expired','is expired','none'],['nextDays','is in the next … days','num'],['hasdate','has a date','none'],['nodate','has no date','none']]},
+    commDue:{label:'Commission due (1st / 2nd half / COE)', group:'Money', ops:[['nextDays','in the next … days','num'],['inYear','in year','year'],['between','between','date2'],['overdue','past due and unpaid','none'],['nodate','no due dates set','none']]},
+    paid:{label:'Commission paid', group:'Money', ops:[['is','is','pick']], values:[['nothing','Nothing paid yet'],['first','1st half paid, 2nd not'],['both','Fully paid'],['notBoth','Not fully paid']]},
+    fee:{label:'Total fee (whole deal)', group:'Money', ops:[['gt','is over $','money'],['lt','is under $','money'],['missing','is missing','none']]},
+    myShare:{label:'My share of the fee', group:'Money', ops:[['gt','is over $','money'],['lt','is under $','money']]},
+    name:{label:'Deal name', group:'Text', ops:[['contains','contains','text'],['notcontains','does not contain','text']]},
+  };
+  if(entity==='prospects') return {
+    mine:{label:'Mine', group:'Who', ops:[['tracker',"I'm the tracker",'none'],['access','I can see the Listing','none']]},
+    tracker:{label:'Edge Tracker', group:'Who', ops:[['is','is','pick'],['isnot','is not','pick']], values:slPeople(true)},
+    stage:{label:'Stage', group:'What', ops:[['is','is','pick'],['isnot','is not','pick']], values:SL_PROSPECT_STAGES},
+    account:{label:'Listing', group:'What', ops:[['is','is','acct'],['isnot','is not','acct']]},
+    contacted:{label:'Date of contact', group:'When', ops:[['lastDays','in the last … days','num'],['olderDays','more than … days ago','num'],['nodate','has no date','none']]},
+    tradeArea:{label:'In trade area', group:'What', ops:[['is','is','pick']], values:yesno},
+    hasContact:{label:'Has a contact', group:'What', ops:[['is','is','pick']], values:yesno},
+    fromTer:{label:'From Tenant Expansion Report', group:'What', ops:[['is','is','pick']], values:yesno},
+    name:{label:'Tenant name', group:'Text', ops:[['contains','contains','text'],['notcontains','does not contain','text']]},
+    notes:{label:'Notes', group:'Text', ops:[['contains','contain','text'],['empty','are empty','none']]},
+  };
+  if(entity==='accounts') return {
+    side:{label:'Side', group:'What', ops:[['is','is','pick']], values:sides},
+    mine:{label:'Mine', group:'Who', ops:[['created','I created it','none'],['added',"I'm added to it",'none'],['either','I created it or I\'m added','none']]},
+    user:{label:'People on it include', group:'Who', ops:[['is','includes','pick'],['isnot','does not include','pick']], values:slPeople(false)},
+    activeDeals:{label:'Active deals', group:'Deals', ops:[['gte','at least …','num'],['none','none','none']]},
+    dealStage:{label:'Has a deal at stage', group:'Deals', ops:[['is','is','pick']], values:SL_DEAL_STAGES},
+    ela:{label:'Listing Agreement end', group:'Dates', ops:[['expired','is expired','none'],['nextDays','is in the next … days','num'],['nodate','has no date','none']]},
+    cs:{label:'Commission Summary', group:'Money', ops:[['is','is','pick']], values:[['none','Not created'],['pending','Created, not locked'],['locked','Locked']]},
+    hashtag:{label:'Hashtags', group:'Text', ops:[['contains','contain','text']]},
+    name:{label:'Name', group:'Text', ops:[['contains','contains','text'],['notcontains','does not contain','text']]},
+  };
+  if(entity==='contacts'){
+    const cats = [...new Set((db.contacts||[]).flatMap(c=>c.categories||[]))].sort().map(c=>[c,c]);
+    return {
+      category:{label:'Category', group:'What', ops:[['is','includes','pick'],['isnot','does not include','pick'],['empty','has none','none']], values:cats.length?cats:[['','(no categories yet)']]},
+      company:{label:'Company', group:'What', ops:[['contains','contains','text'],['empty','is empty','none']]},
+      city:{label:'City', group:'Where', ops:[['contains','contains','text']]},
+      st:{label:'State', group:'Where', ops:[['is','is','text']]},
+      mine:{label:'Mine', group:'Who', ops:[['created','I added it','none']]},
+      privacy:{label:'Private', group:'Who', ops:[['is','is','pick']], values:yesno},
+      hasEmail:{label:'Has an email', group:'What', ops:[['is','is','pick']], values:yesno},
+      hasPhone:{label:'Has a phone', group:'What', ops:[['is','is','pick']], values:yesno},
+      linked:{label:'On a Client / Listing / deal', group:'What', ops:[['is','is','pick']], values:yesno},
+      name:{label:'Name', group:'Text', ops:[['contains','contains','text']]},
+    };
+  }
+  return {};
+}
+function slEntityViewOpts(entity){
+  if(entity==='deals') return {sort:[['stage','Stage'],['name','Deal name'],['account','Client / Listing'],['share','My share (high → low)'],['due','Next commission due']], group:[['stage','Stage'],['__none','None'],['account','Client / Listing'],['tracker','Tracker'],['side','Clients / Listings']]};
+  if(entity==='prospects') return {sort:[['stage','Stage'],['name','Tenant A–Z'],['contacted','Contacted (newest)']], group:[['stage','Stage'],['__none','None'],['account','Listing'],['tracker','Tracker']]};
+  if(entity==='accounts') return {sort:[['name','Name A–Z'],['deals','Most active deals']], group:[['side','Clients / Listings'],['__none','None']]};
+  if(entity==='contacts') return {sort:[['name','Name A–Z'],['company','Company']], group:[['__none','None'],['company','Company'],['category','Category']]};
+  return {sort:[], group:[]};
+}
+function slMoney(n){ return '$'+Math.round(n||0).toLocaleString(); }
+function slFee(d){ return parseFloat(sanitizeMoneyInput(d.totalFee)) || 0; }
+function slMyPct(d){ const s = findSplitForUser(d, state.currentUser.id); return s ? (parseFloat(s.pct)||0) : 0; }
+function slDealDueDates(d){ return d.dealType==='sale' ? [d.coeDueDate ? {date:d.coeDueDate, paid:!!(d.commission1Paid)} : null].filter(Boolean)
+  : [d.commission1DueDate ? {date:d.commission1DueDate, paid:!!d.commission1Paid} : null, d.commission2DueDate ? {date:d.commission2DueDate, paid:!!d.commission2Paid} : null].filter(Boolean); }
+function slDaysFromToday(s){ if(!s) return null; const d = new Date(String(s).slice(0,10)+'T00:00:00'); return Math.round((d - todayDate())/86400000); }
+function slTextHit(hay, c){ const h = String(hay||'').toLowerCase(), n = String(c.v||'').toLowerCase().trim(); if(c.op==='empty') return !h.trim(); if(!n) return true; const hit = h.includes(n); return c.op==='notcontains' ? !hit : hit; }
+function slUserHit(id, v){ return v==='none' ? !id : isSameUser(id, slResolveUser(v)); }
+function slDealCond(r, c){
+  const d = r.deal, cl = r.client, me = state.currentUser.id, v = c.v;
+  switch(c.f){
+    case 'mine': { const split = !!findSplitForUser(d, me), tr = isSameUser(d.trackerUserId, me);
+      if(c.op==='split') return split; if(c.op==='tracker') return tr; if(c.op==='either') return split||tr; return userHasDealRowAccess(cl, d, me); }
+    case 'tracker': { const hit = slUserHit(d.trackerUserId, v); return c.op==='isnot' ? !hit : hit; }
+    case 'splitHas': { const hit = !!findSplitForUser(d, slResolveUser(v)); return c.op==='isnot' ? !hit : hit; }
+    case 'noSplits': { const sp = d.splits||[]; if(c.op==='none') return !sp.length; const tot = sp.reduce((a,s)=>a+(parseFloat(s.pct)||0),0); return Math.abs(tot-100)>0.5; }
+    case 'stage': { const hit = (d.stage||'')===v; return c.op==='isnot' ? !hit : hit; }
+    case 'side': return r.listId===v;
+    case 'account': { const hit = cl.id===v; return c.op==='isnot' ? !hit : hit; }
+    case 'dealType': return v==='blank' ? !d.dealType : d.dealType===v;
+    case 'finished': { const f = (d.complete || d.stage==='closedEscrow') && !!(d.commission1Paid && d.commission2Paid); return v==='yes' ? f : !f; }
+    case 'complete': return v==='yes' ? !!d.complete : !d.complete;
+    case 'caExec': return v==='yes' ? !!d.caExecuted : !d.caExecuted;
+    case 'caExp': { const n = slDaysFromToday(d.caExpirationDate);
+      if(c.op==='nodate') return n===null; if(c.op==='hasdate') return n!==null; if(n===null) return false;
+      if(c.op==='expired') return n<0; return n>=0 && n<=(parseInt(v)||0); }
+    case 'commDue': { const ds = slDealDueDates(d);
+      if(c.op==='nodate') return !ds.length;
+      if(c.op==='overdue') return ds.some(x=>!x.paid && slDaysFromToday(x.date)<0);
+      if(c.op==='nextDays') return ds.some(x=>{ const n = slDaysFromToday(x.date); return n>=0 && n<=(parseInt(v)||0); });
+      if(c.op==='inYear') return ds.some(x=>String(x.date).slice(0,4)===String(v||'').trim());
+      if(c.op==='between') return ds.some(x=>{ const s = String(x.date).slice(0,10); return (!v || s>=v) && (!c.v2 || s<=c.v2); });
+      return false; }
+    case 'paid': { const p1 = !!d.commission1Paid, p2 = !!d.commission2Paid, sale = d.dealType==='sale';
+      const full = sale ? p1 : (p1 && p2);
+      if(v==='nothing') return !p1 && !p2; if(v==='first') return !sale && p1 && !p2; if(v==='both') return full; return !full; }
+    case 'fee': { const f = slFee(d); if(c.op==='missing') return !f; const n = parseFloat(sanitizeMoneyInput(String(v||'')))||0; return c.op==='gt' ? f>n : f<n; }
+    case 'myShare': { const s = slFee(d)*slMyPct(d)/100; const n = parseFloat(sanitizeMoneyInput(String(v||'')))||0; return c.op==='gt' ? s>n : s<n; }
+    case 'name': return slTextHit(d.name, c);
+  }
+  return true;
+}
+function slProspectCond(r, c){
+  const p = r.prospect, cl = r.client, me = state.currentUser.id, v = c.v;
+  switch(c.f){
+    case 'mine': return c.op==='tracker' ? isSameUser(p.edgeTracker, me) : (cl.createdBy===me || (cl.authorizedUserIds||[]).includes(me) || isSameUser(p.edgeTracker, me));
+    case 'tracker': { const hit = slUserHit(p.edgeTracker, v); return c.op==='isnot' ? !hit : hit; }
+    case 'stage': { const hit = (p.stage||'')===v; return c.op==='isnot' ? !hit : hit; }
+    case 'account': { const hit = cl.id===v; return c.op==='isnot' ? !hit : hit; }
+    case 'contacted': { const dc = p.dateOfContact; if(c.op==='nodate') return !dc; if(!dc) return false;
+      const days = Math.round((todayDate() - new Date(dc))/86400000); return c.op==='lastDays' ? days<=(parseInt(v)||0) : days>(parseInt(v)||0); }
+    case 'tradeArea': return v==='yes' ? !!p.inTradeArea : !p.inTradeArea;
+    case 'hasContact': { const has = !!(p.contactId || p.terContactId); return v==='yes' ? has : !has; }
+    case 'fromTer': return v==='yes' ? !!p.terTenantId : !p.terTenantId;
+    case 'name': return slTextHit(p.tenantName, c);
+    case 'notes': return slTextHit(p.notes, c);
+  }
+  return true;
+}
+function slActiveDealCount(cl){ return (cl.deals||[]).filter(d=>d.stage && !['prospect','dead'].includes(d.stage) && !((d.complete||d.stage==='closedEscrow') && d.commission1Paid && d.commission2Paid)).length; }
+function slAccountCond(r, c){
+  const cl = r.client, me = state.currentUser.id, v = c.v;
+  switch(c.f){
+    case 'side': return r.listId===v;
+    case 'mine': { const cr = cl.createdBy===me, ad = (cl.authorizedUserIds||[]).includes(me); return c.op==='created' ? cr : c.op==='added' ? ad : (cr||ad); }
+    case 'user': { const u = slResolveUser(v); const hit = cl.createdBy===u || (cl.authorizedUserIds||[]).includes(u); return c.op==='isnot' ? !hit : hit; }
+    case 'activeDeals': { const n = slActiveDealCount(cl); return c.op==='none' ? n===0 : n>=(parseInt(v)||0); }
+    case 'dealStage': return (cl.deals||[]).some(d=>d.stage===v);
+    case 'ela': { const n = cl.elaEndDate ? slDaysFromToday(toLocalDateStr(cl.elaEndDate)) : null; if(c.op==='nodate') return n===null; if(n===null) return false; return c.op==='expired' ? n<0 : (n>=0 && n<=(parseInt(v)||0)); }
+    case 'cs': { const cs = cl.commissionSummary; if(v==='none') return !cs; if(!cs) return false; return v==='locked' ? !!cs.locked : !cs.locked; }
+    case 'hashtag': return slTextHit(cl.hashtags, c);
+    case 'name': return slTextHit(cl.name, c);
+  }
+  return true;
+}
+let _slLinkedContacts = null, _slLinkedAt = 0;
+function slLinkedContactIds(){
+  if(_slLinkedContacts && Date.now()-_slLinkedAt < 3000) return _slLinkedContacts;
+  const s = new Set();
+  db.lists.forEach(l=>(l.clients||[]).forEach(c=>{ if(c.primary) s.add(c.primary); [c.secondContactId,c.thirdContactId].forEach(x=>x&&s.add(x));
+    (c.deals||[]).forEach(d=>[d.contactId,d.secondContactId,d.thirdContactId,d.brokerContactId].forEach(x=>x&&s.add(x)));
+    (c.prospects||[]).forEach(p=>p.contactId && s.add(p.contactId)); }));
+  _slLinkedContacts = s; _slLinkedAt = Date.now(); return s;
+}
+function slContactCond(ct, c){
+  const v = c.v;
+  switch(c.f){
+    case 'category': { const cats = ct.categories||[]; if(c.op==='empty') return !cats.length; const hit = cats.includes(v); return c.op==='isnot' ? !hit : hit; }
+    case 'company': return slTextHit(ct.company, c);
+    case 'city': return slTextHit(ct.city, c);
+    case 'st': return String(ct.state||'').trim().toLowerCase()===String(v||'').trim().toLowerCase();
+    case 'mine': return isSameUser(ct.createdBy, state.currentUser.id) || ct.createdBy===state.currentUser.authId;
+    case 'privacy': return v==='yes' ? !!ct.isPrivate : !ct.isPrivate;
+    case 'hasEmail': return v==='yes' ? !!ct.email : !ct.email;
+    case 'hasPhone': { const has = !!(ct.phone||ct.mobile); return v==='yes' ? has : !has; }
+    case 'linked': { const has = slLinkedContactIds().has(ct.id); return v==='yes' ? has : !has; }
+    case 'name': return slTextHit(`${ct.first||''} ${ct.last||''}`, c);
+  }
+  return true;
+}
+// Every record of an entity, as rows the conditions understand.
+function slEntityRows(entity){
+  const out = [];
+  if(entity==='deals') db.lists.filter(l=>l.type==='deep').forEach(l=>l.clients.forEach(c=>(c.deals||[]).forEach(d=>out.push({deal:d, client:c, listId:l.id}))));
+  else if(entity==='prospects') db.lists.filter(l=>l.type==='deep').forEach(l=>l.clients.forEach(c=>(c.prospects||[]).forEach(p=>out.push({prospect:p, client:c, listId:l.id}))));
+  else if(entity==='accounts') db.lists.filter(l=>l.type==='deep').forEach(l=>l.clients.forEach(c=>out.push({client:c, listId:l.id})));
+  else if(entity==='contacts') (db.contacts||[]).forEach(ct=>out.push(ct));
+  return out;
+}
+function slEntityItems(sl){
+  const entity = slEntityOf(sl); const f = slFilterOf(sl) || {};
+  let groups = f.edited || !sl.isDefault ? (f.groups||[]) : (SL_BUILTIN_RULES[sl.id]||[]);
+  groups = groups.filter(g=>g.length);
+  if(!groups.length) return [];
+  const cond = entity==='deals' ? slDealCond : entity==='prospects' ? slProspectCond : entity==='accounts' ? slAccountCond : slContactCond;
+  const me = state.currentUser.id;
+  return slEntityRows(entity).filter(r=>{
+    // never show what the person couldn't open anyway
+    if(entity==='deals' && !(canViewClientLocally(r.listId, r.client.id) || userHasDealRowAccess(r.client, r.deal, me))) return false;
+    if((entity==='prospects' || entity==='accounts') && !canViewClientLocally(r.listId, r.client.id)) return false;
+    return groups.some(g=>g.every(c=>cond(r, c)));
+  });
+}
+function slNextDue(d){ const ds = slDealDueDates(d).filter(x=>!x.paid).map(x=>String(x.date).slice(0,10)).sort(); return ds[0] || null; }
+function slRowDeal(r){
+  const d = r.deal, cl = r.client; const tr = USERS.find(u=>isSameUser(d.trackerUserId, u.id));
+  const pct = slMyPct(d), fee = slFee(d); const nd = slNextDue(d);
+  const st = LSR_STAGE_MAP[d.stage];
+  return `<div class="row-card" data-slopen="deal|${r.listId}|${cl.id}|${d.id}" style="cursor:pointer;">
+    <div class="nav-icon" style="font-size:18px;">💼</div>
+    <div class="row-body"><div class="row-title">${escapeHtml(d.name||'(no name)')}</div>
+      <div class="row-meta">
+        <span class="pill" style="${st?`background:${st.color}22;color:${st.color};`:''}">${escapeHtml(slStageName(d.stage))}</span>
+        <span class="tiny">${escapeHtml(cl.name)}${r.listId==='listings'?' · Listing':''}</span>
+        ${pct ? `<span class="pill gray">My share ${slMoney(fee*pct/100)}</span>` : (fee ? `<span class="pill gray">Fee ${slMoney(fee)}</span>` : '')}
+        ${tr ? `<span class="tiny">👤 ${escapeHtml(tr.name)}</span>` : ''}
+        ${nd ? `<span class="tiny">Next due ${escapeHtml(caFmtUS(nd))}</span>` : ''}
+        ${r.listId==='clients' && d.caExecuted ? `<span class="tiny">CA ✓${d.caExpirationDate?` exp ${escapeHtml(caFmtUS(d.caExpirationDate))}`:''}</span>` : ''}
+      </div></div></div>`;
+}
+function slRowProspect(r){
+  const p = r.prospect, cl = r.client; const tr = USERS.find(u=>isSameUser(p.edgeTracker, u.id));
+  return `<div class="row-card" data-slopen="prospect|${r.listId}|${cl.id}|${p.id}" style="cursor:pointer;">
+    <div class="nav-icon" style="font-size:18px;">🎯</div>
+    <div class="row-body"><div class="row-title">${escapeHtml(p.tenantName||'(no name)')}</div>
+      <div class="row-meta"><span class="pill gray">${escapeHtml(slStageName(p.stage))}</span><span class="tiny">${escapeHtml(cl.name)}</span>
+        ${tr ? `<span class="tiny">👤 ${escapeHtml(tr.name)}</span>` : ''}
+        ${p.dateOfContact ? `<span class="tiny">Contacted ${escapeHtml(fmtDate(p.dateOfContact))}</span>` : ''}</div></div></div>`;
+}
+function slRowAccount(r){
+  const cl = r.client, n = slActiveDealCount(cl);
+  return `<div class="row-card" data-slopen="account|${r.listId}|${cl.id}|" style="cursor:pointer;">
+    <div class="nav-icon" style="font-size:18px;">${r.listId==='listings'?'🏢':'💲'}</div>
+    <div class="row-body"><div class="row-title">${escapeHtml(cl.name)}</div>
+      <div class="row-meta"><span class="pill gray">${r.listId==='listings'?'Listing':'Client'}</span><span class="tiny">${n} active deal${n===1?'':'s'}</span>
+        ${cl.elaEndDate ? `<span class="tiny">ELA ends ${escapeHtml(fmtDate(cl.elaEndDate))}</span>` : ''}</div></div></div>`;
+}
+function slRowContact(ct){
+  return `<div class="row-card" data-slopen="contact|||${ct.id}" style="cursor:pointer;">
+    <div class="nav-icon" style="font-size:18px;">👤</div>
+    <div class="row-body"><div class="row-title">${escapeHtml(`${ct.first||''} ${ct.last||''}`.trim()||'(no name)')}</div>
+      <div class="row-meta">${ct.company?`<span class="tiny">${escapeHtml(ct.company)}</span>`:''}${ct.email?`<span class="tiny">${escapeHtml(ct.email)}</span>`:''}${(ct.phone||ct.mobile)?`<span class="tiny">${escapeHtml(ct.mobile||ct.phone)}</span>`:''}
+        ${(ct.categories||[]).map(x=>`<span class="pill gray">${escapeHtml(x)}</span>`).join('')}</div></div></div>`;
+}
+function renderSlEntityMain(sl){
+  const entity = slEntityOf(sl); const f = slFilterOf(sl) || {};
+  const vo = slEntityViewOpts(entity); const view = f.view || {};
+  const sortKey = view.esort || vo.sort[0][0]; let groupKey = view.egroup || vo.group[0][0]; if(groupKey==='__none') groupKey = '';
+  let items = slEntityItems(sl);
+  const q = (state.listSearchQuery||'').trim();
+  if(q) items = items.filter(r=>matchesSearchTokens(entity==='contacts' ? `${r.first} ${r.last} ${r.company} ${r.email}` : entity==='deals' ? `${r.deal.name} ${r.client.name}` : entity==='prospects' ? `${r.prospect.tenantName} ${r.client.name}` : r.client.name, q));
+  const editBtn = `<button class="btn secondary sm" data-slmenu="edit|${sl.id}" style="margin-bottom:12px;">✎ Edit this list</button>`;
+  if(!items.length) return editBtn + `<div class="empty-state"><div class="big">${q?`No matches for "${escapeHtml(q)}".`:`Nothing matches this list right now.`}</div><div class="tiny">Edit the list to change its rules.</div></div>`;
+  const stageIdx = s=>{ const i = SL_STAGE_ORDER.indexOf(s||''); return i<0 ? 99 : i; };
+  const nm = r=> entity==='contacts' ? `${r.last||''} ${r.first||''}` : entity==='deals' ? (r.deal.name||'') : entity==='prospects' ? (r.prospect.tenantName||'') : r.client.name;
+  const sorters = {
+    stage:(a,b)=> stageIdx(entity==='deals'?a.deal.stage:a.prospect.stage) - stageIdx(entity==='deals'?b.deal.stage:b.prospect.stage) || nm(a).localeCompare(nm(b)),
+    name:(a,b)=> nm(a).localeCompare(nm(b)),
+    account:(a,b)=> a.client.name.localeCompare(b.client.name) || nm(a).localeCompare(nm(b)),
+    share:(a,b)=> slFee(b.deal)*slMyPct(b.deal) - slFee(a.deal)*slMyPct(a.deal),
+    due:(a,b)=> (slNextDue(a.deal)||'9999').localeCompare(slNextDue(b.deal)||'9999'),
+    contacted:(a,b)=> (b.prospect.dateOfContact?+b.prospect.dateOfContact:0) - (a.prospect.dateOfContact?+a.prospect.dateOfContact:0),
+    deals:(a,b)=> slActiveDealCount(b.client) - slActiveDealCount(a.client) || nm(a).localeCompare(nm(b)),
+    company:(a,b)=> (a.company||'').localeCompare(b.company||'') || nm(a).localeCompare(nm(b)),
+  };
+  items = items.slice().sort(sorters[sortKey] || sorters.name);
+  const rowFn = entity==='deals' ? slRowDeal : entity==='prospects' ? slRowProspect : entity==='accounts' ? slRowAccount : slRowContact;
+  // Deals: a running total of my share (and modeled) on top — the thing Michael asked for.
+  let summary = '';
+  if(false){  } else summary = `<div class="tiny" style="margin:-4px 0 12px;color:var(--ink-soft);">${items.length} ${SL_ENTITY_NOUN[entity]}</div>`;
+  if(!groupKey) return editBtn + summary + items.map(rowFn).join('');
+  const keyOf = {
+    stage: r=> slStageName(entity==='deals' ? r.deal.stage : r.prospect.stage),
+    account: r=> r.client.name,
+    tracker: r=> { const id = entity==='deals' ? r.deal.trackerUserId : r.prospect.edgeTracker; const u = USERS.find(x=>isSameUser(id, x.id)); return u ? u.name : 'No Tracker'; },
+    side: r=> r.listId==='listings' ? 'Listings' : 'Clients',
+    company: r=> r.company || 'No company',
+    category: r=> (r.categories||[])[0] || 'No category',
+  }[groupKey] || (()=> '');
+  const groups = new Map(); items.forEach(r=>{ const k = keyOf(r); if(!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+  let keys = [...groups.keys()];
+  if(groupKey==='stage') keys.sort((a,b)=> SL_STAGE_ORDER.findIndex(s=>slStageName(s)===a) - SL_STAGE_ORDER.findIndex(s=>slStageName(s)===b));
+  else keys.sort((a,b)=>a.localeCompare(b));
+  return editBtn + summary + keys.map(k=>{
+    const rows = groups.get(k);
+    let extra = '';
+    return `<div class="section-label" style="margin-top:14px;">${escapeHtml(k)} (${rows.length}${extra})</div>${rows.map(rowFn).join('')}`;
+  }).join('');
+}
+document.addEventListener('click', ev=>{
+  const el = ev.target.closest && ev.target.closest('[data-slopen]'); if(!el) return;
+  ev.preventDefault();
+  const [kind, listId, clientId, id] = el.dataset.slopen.split('|');
+  if(kind==='contact'){ state.editContactModal = {id}; render(); return; }
+  if(!canViewClientLocally(listId, clientId)){ alert('You are not listed as a user on the account.'); return; }
+  if(kind==='account'){ openClientModal(listId, clientId); render(); return; }
+  if(kind==='deal'){ state.modalStack = withPageScroll([{kind:'client', listId, clientId, viewMode:'all'}, {kind:'deal', listId, clientId, dealId:id}]); render(); return; }
+  if(kind==='prospect'){ state.modalStack = withPageScroll([{kind:'client', listId:'listings', clientId, viewMode:'prospecting'}]); openLSRProspect(clientId, id); render(); return; }
+});
+
 /* ---- saving ---- */
 async function slSaveOverride(sl, patch){
   const authId = state.currentUser.authId; if(!authId) return;
@@ -4738,7 +5051,7 @@ async function slSetManual(sl, todoId, add){
   if(sl.isDefault) await slSaveOverride(sl, {manualIds:[...ids]});
   else { sl.filter = {...(sl.filter||{}), manualIds:[...ids]}; await supaUpdateSmartList(sl); }
 }
-function slAddableLists(){ return smartListsArr.filter(s=>!s.isDefault && !slIsHidden(s)); }
+function slAddableLists(){ return smartListsArr.filter(s=>!s.isDefault && !slIsHidden(s) && slEntityOf(s)==='todos'); }
 
 /* ---- editor ---- */
 function slV1toV2(f){
@@ -4766,19 +5079,22 @@ function openSl2Editor(id){
   if(sl && sl.isDefault){
     const f = sl.override && sl.override.filter;
     const groups = (f && f.edited && f.groups) ? JSON.parse(JSON.stringify(f.groups)) : JSON.parse(JSON.stringify(SL_BUILTIN_RULES[sl.id]||[]));
-    state.sl2 = {id:sl.id, builtin:true, name:sl.name, icon:sl.icon, groups, view:{...((f&&f.view)||{})}, manualCount:((f&&f.manualIds)||[]).length};
+    state.sl2 = {id:sl.id, builtin:true, name:sl.name, icon:sl.icon, groups, view:{...((f&&f.view)||{})}, manualCount:((f&&f.manualIds)||[]).length, entity:slEntityOf(sl), entityLocked:!!SL_BUILTIN_ENTITY[sl.id]};
   } else if(sl){
-    state.sl2 = {id:sl.id, builtin:false, name:sl.name, icon:sl.icon||'⭐', groups:slV1toV2(sl.filter), view:{...((sl.filter&&sl.filter.view)||{})}, manualCount:((sl.filter&&sl.filter.manualIds)||[]).length};
+    state.sl2 = {id:sl.id, builtin:false, name:sl.name, icon:sl.icon||'⭐', groups:slV1toV2(sl.filter), view:{...((sl.filter&&sl.filter.view)||{})}, manualCount:((sl.filter&&sl.filter.manualIds)||[]).length, entity:slEntityOf(sl)};
   } else {
-    state.sl2 = {id:null, builtin:false, name:'', icon:'⭐', groups:[], view:{}, manualCount:0};
+    state.sl2 = {id:null, builtin:false, name:'', icon:'⭐', groups:[], view:{}, manualCount:0, entity:'todos'};
   }
   render();
 }
 function slValueInput(c, gi, ci){
-  const F = slFields()[c.f]; if(!F) return '';
+  const F = slFieldsFor((state.sl2||{}).entity)[c.f]; if(!F) return '';
   const op = (F.ops.find(o=>o[0]===c.op)||F.ops[0]); const kind = op[2];
   const attr = `data-sl2val="${gi}:${ci}"`;
   if(kind==='none') return '';
+  if(kind==='text') return `<input ${attr} value="${escapeAttr(c.v||'')}" placeholder="text" style="width:160px;">`;
+  if(kind==='money') return `<input type="number" min="0" ${attr} value="${escapeAttr(c.v||'')}" placeholder="amount" style="width:120px;">`;
+  if(kind==='year') return `<input type="number" min="2020" max="2100" ${attr} value="${escapeAttr(c.v||String(todayDate().getFullYear()+1))}" style="width:90px;">`;
   if(kind==='num') return `<input type="number" min="1" ${attr} value="${escapeAttr(c.v||'')}" placeholder="days" style="width:90px;">`;
   if(kind==='date') return `<input type="date" ${attr} value="${escapeAttr(c.v||'')}">`;
   if(kind==='date2') return `<input type="date" ${attr} value="${escapeAttr(c.v||'')}"> <span class="tiny">and</span> <input type="date" data-sl2val2="${gi}:${ci}" value="${escapeAttr(c.v2||'')}">`;
@@ -4787,13 +5103,13 @@ function slValueInput(c, gi, ci){
   return `<select ${attr}>${(F.values||[]).map(([vv,l])=>`<option value="${escapeAttr(vv)}" ${c.v===vv?'selected':''}>${escapeHtml(l)}</option>`).join('')}</select>`;
 }
 function renderSl2Editor(){
-  const m = state.sl2; const F = slFields();
+  const m = state.sl2; const F = slFieldsFor(m.entity);
   const fieldOpts = (sel)=>{ const grp = {}; Object.entries(F).forEach(([k,f])=>{ (grp[f.group]=grp[f.group]||[]).push([k,f.label]); });
     return Object.entries(grp).map(([g,arr])=>`<optgroup label="${g}">${arr.map(([k,l])=>`<option value="${k}" ${sel===k?'selected':''}>${escapeHtml(l)}</option>`).join('')}</optgroup>`).join(''); };
   const groupsHtml = m.groups.map((g,gi)=>`
     ${gi>0 ? `<div class="sl2-or">— OR —</div>` : ''}
     <div class="sl2-group">
-      ${g.map((c,ci)=>{ const f = F[c.f] || F.due; return `<div class="sl2-cond">
+      ${g.map((c,ci)=>{ const f = F[c.f] || F[Object.keys(F)[0]]; return `<div class="sl2-cond">
         <select data-sl2field="${gi}:${ci}">${fieldOpts(c.f)}</select>
         ${f.ops.length>1 || f.ops[0][2]!=='none' || f.ops[0][1]!=='yes' ? `<select data-sl2op="${gi}:${ci}">${f.ops.map(o=>`<option value="${o[0]}" ${c.op===o[0]?'selected':''}>${escapeHtml(o[1])}</option>`).join('')}</select>` : ''}
         ${slValueInput(c, gi, ci)}
@@ -4810,20 +5126,25 @@ function renderSl2Editor(){
         <div class="field" style="width:80px;"><label>Icon</label><input data-sl2meta="icon" value="${escapeAttr(m.icon||'')}" maxlength="4" style="text-align:center;"></div>
         <div class="field" style="flex:1;"><label>Name</label><input data-sl2meta="name" value="${escapeAttr(m.name||'')}" placeholder="e.g., Follow Up"></div>
       </div>
-      <div class="section-label" style="margin-top:4px;">Show To-Do's that match</div>
-      ${groupsHtml || `<div class="tiny" style="color:var(--ink-soft);margin-bottom:8px;">No rules — this list only shows To-Do's you add to it by hand (⋯ → "Add to list" on any To-Do).</div>`}
+      <div class="field"><label>What does this list show?</label>
+        <div class="segmented" style="flex-wrap:wrap;">${SL_ENTITIES.map(([k,l,ic])=>`<button class="${m.entity===k?'active':''}" data-sl2entity="${k}" ${m.entityLocked && m.entity!==k ? 'disabled style="opacity:.4;"' : ''}>${ic} ${l}</button>`).join('')}</div></div>
+      <div class="section-label" style="margin-top:4px;">Show ${SL_ENTITY_NOUN[m.entity]||"To-Do's"} that match</div>
+      ${groupsHtml || (m.entity==='todos' ? `<div class="tiny" style="color:var(--ink-soft);margin-bottom:8px;">No rules — this list only shows To-Do's you add to it by hand (⋯ → "Add to list" on any To-Do).</div>` : `<div class="tiny" style="color:var(--ink-soft);margin-bottom:8px;">Add a rule to choose which ${SL_ENTITY_NOUN[m.entity]} show up.</div>`)}
       <div style="display:flex;gap:10px;margin:8px 0 4px;">
         ${m.groups.length ? '' : `<button class="btn secondary sm" data-sl2="addFirst">+ Add a rule</button>`}
         ${m.groups.length ? `<button class="btn secondary sm" data-sl2="addGroup">+ Add OR group</button>` : ''}
       </div>
-      <div class="tiny" style="color:var(--ink-soft);margin:6px 0 14px;">Plus ${m.manualCount} To-Do${m.manualCount===1?'':'s'} added by hand.${m.manualCount?` <span class="ter-link" data-sl2="clearManual">Clear them</span>`:''}</div>
+      ${m.entity==='todos' ? `<div class="tiny" style="color:var(--ink-soft);margin:6px 0 14px;">Plus ${m.manualCount} To-Do${m.manualCount===1?'':'s'} added by hand.${m.manualCount?` <span class="ter-link" data-sl2="clearManual">Clear them</span>`:''}</div>` : '<div style="height:10px;"></div>'}
       <div class="section-label">How it looks</div>
-      <div class="sl2-view">
+      ${m.entity!=='todos' ? (()=>{ const vo = slEntityViewOpts(m.entity); return `<div class="sl2-view">
+        <label>Sort by ${sel('esort', vo.sort)}</label>
+        <label>Group by ${sel('egroup', vo.group)}</label>
+        <label>Sidebar count ${sel('badge', [['all','All'],['none','None']])}</label></div>`; })() : `<div class="sl2-view">
         <label>Sort by ${sel('sort', [['',"Default"],['due','Due date'],['client','Client / Listing'],['person','Assigned to'],['from','From'],['created','Newest first'],['title','A–Z']])}</label>
         <label>Group by ${sel('group', [['','None'],['due','Due date'],['client','Client / Listing'],['person','Assigned to'],['category','Category']])}</label>
         <label>Show completed ${sel('showCompleted', [['no','No'],['today','Done today'],['7d','Done in last 7 days']])}</label>
         <label>Sidebar count ${sel('badge', [['all','All'],['overdue','Overdue only'],['none','None']])}</label>
-      </div>
+      </div>`}
       <datalist id="sl2Cats">${allCategories().map(c=>`<option value="${escapeAttr(c)}">`).join('')}</datalist>
     </div>
     <div class="modal-foot">
@@ -4835,7 +5156,7 @@ function renderSl2Editor(){
 }
 function sl2Idx(s){ const [g,c] = s.split(':').map(Number); return [g,c]; }
 document.addEventListener('change', ev=>{
-  const m = state.sl2; if(!m) return; const el = ev.target; const F = slFields();
+  const m = state.sl2; if(!m) return; const el = ev.target; const F = slFieldsFor(m.entity);
   if(el.dataset.sl2meta){ m[el.dataset.sl2meta] = el.value; return; }
   if(el.dataset.sl2view){ m.view[el.dataset.sl2view] = el.value; return; }
   if(el.dataset.sl2field){ const [g,c]=sl2Idx(el.dataset.sl2field); const f=F[el.value]; m.groups[g][c] = {f:el.value, op:f.ops[0][0], v:(f.values&&f.values[0]?f.values[0][0]:'')}; render(); return; }
@@ -4847,9 +5168,10 @@ document.addEventListener('input', ev=>{ const m = state.sl2; if(!m) return; con
   if(el.dataset && el.dataset.sl2meta) m[el.dataset.sl2meta] = el.value;
   if(el.dataset && el.dataset.sl2val && el.tagName==='INPUT'){ const [g,c]=sl2Idx(el.dataset.sl2val); m.groups[g][c].v = el.value; } });
 document.addEventListener('click', async ev=>{
-  const t = ev.target.closest && ev.target.closest('[data-sl2],[data-sl2addcond],[data-sl2del]'); const m = state.sl2; if(!t || !m) return;
+  const t = ev.target.closest && ev.target.closest('[data-sl2],[data-sl2addcond],[data-sl2del],[data-sl2entity]'); const m = state.sl2; if(!t || !m) return;
   ev.preventDefault();
-  const newCond = ()=>({f:'due', op:'today'});
+  if(t.dataset.sl2entity){ if(m.entityLocked || t.dataset.sl2entity===m.entity) return; if(m.groups.length && !confirm('Switching what the list shows clears its rules. Continue?')) return; m.entity = t.dataset.sl2entity; m.groups = []; m.view = {}; render(); return; }
+  const newCond = ()=>{ if(m.entity==='todos') return {f:'due', op:'today'}; const F = slFieldsFor(m.entity); const k = Object.keys(F)[0]; const f = F[k]; return {f:k, op:f.ops[0][0], v:(f.values&&f.values[0]?f.values[0][0]:'')}; };
   if(t.dataset.sl2addcond!=null){ m.groups[+t.dataset.sl2addcond].push(newCond()); render(); return; }
   if(t.dataset.sl2del){ const [g,c]=sl2Idx(t.dataset.sl2del); m.groups[g].splice(c,1); if(!m.groups[g].length) m.groups.splice(g,1); render(); return; }
   const a = t.dataset.sl2;
@@ -4862,17 +5184,17 @@ document.addEventListener('click', async ev=>{
     const groups = m.groups.filter(g=>g.length);
     if(m.builtin){
       const sl = smartListsArr.find(s=>s.id===m.id);
-      const patch = {edited:true, name, icon:m.icon||sl.icon, groups, view:m.view};
+      const patch = {edited:true, name, icon:m.icon||sl.icon, groups, view:m.view, entity:m.entity};
       if(m.clearManual) patch.manualIds = [];
       await slSaveOverride(sl, patch);
     } else if(m.id){
       const sl = smartListsArr.find(s=>s.id===m.id);
       const keep = sl.filter||{};
       sl.name = name; sl.icon = m.icon||'⭐';
-      sl.filter = {v:2, groups, view:m.view, manualIds: m.clearManual ? [] : (keep.manualIds||[]), hidden: !!keep.hidden};
+      sl.filter = {v:2, entity:m.entity, groups, view:m.view, manualIds: m.clearManual ? [] : (keep.manualIds||[]), hidden: !!keep.hidden};
       await supaUpdateSmartList(sl);
     } else {
-      const sl = {id:crypto.randomUUID(), name, icon:m.icon||'⭐', isDefault:false, filter:{v:2, groups, view:m.view, manualIds:[]}};
+      const sl = {id:crypto.randomUUID(), name, icon:m.icon||'⭐', isDefault:false, filter:{v:2, entity:m.entity, groups, view:m.view, manualIds:[]}};
       smartListsArr.push(sl);
       await supaCreateSmartList(sl, smartListsArr.filter(s=>!s.isDefault).length-1);
       state.mainView = {type:'smart', id:sl.id};
@@ -4885,7 +5207,7 @@ async function slDuplicate(id){
   const sl = smartListsArr.find(s=>s.id===id); if(!sl) return;
   const groups = sl.isDefault ? (slIsEditedBuiltin(sl) ? sl.override.filter.groups : (SL_BUILTIN_RULES[sl.id]||[])) : slV1toV2(sl.filter);
   const f = slFilterOf(sl) || {};
-  const copy = {id:crypto.randomUUID(), name:`${sl.name} (copy)`, icon:sl.icon, isDefault:false, filter:{v:2, groups:JSON.parse(JSON.stringify(groups)), view:{...(f.view||{})}, manualIds:[...(f.manualIds||[])]}};
+  const copy = {id:crypto.randomUUID(), name:`${sl.name} (copy)`, icon:sl.icon, isDefault:false, filter:{v:2, entity:slEntityOf(sl), groups:JSON.parse(JSON.stringify(groups)), view:{...(f.view||{})}, manualIds:[...(f.manualIds||[])]}};
   smartListsArr.push(copy);
   await supaCreateSmartList(copy, smartListsArr.filter(s=>!s.isDefault).length-1);
   openSl2Editor(copy.id);
@@ -7192,7 +7514,7 @@ function renderSidebar(){
     <div class="nav-section-label">Smart Lists <button class="nav-add" data-action="addSmartList">+</button></div>
     <div class="nav-list">
       ${visibleSmarts.map(sl=>{
-        let items = sl.id==='allDeals' ? allDealsList().filter(r=>userHasDealRowAccess(r.client, r.deal, state.currentUser.id)) : (sl.id==='archivedDeals' ? archivedDealsList().filter(r=>userHasDealRowAccess(r.client, r.deal, state.currentUser.id)) : (sl.id==='caStatus' ? caOutstandingCount() : (smartListTodos(sl.id) ? smartListTodos(sl.id).filter(visibleTodo) : [])));
+        let items = slUsesEngine(sl) ? slEntityItems(sl) : sl.id==='allDeals' ? allDealsList().filter(r=>userHasDealRowAccess(r.client, r.deal, state.currentUser.id)) : (sl.id==='archivedDeals' ? archivedDealsList().filter(r=>userHasDealRowAccess(r.client, r.deal, state.currentUser.id)) : (sl.id==='caStatus' ? caOutstandingCount() : (smartListTodos(sl.id) ? smartListTodos(sl.id).filter(visibleTodo) : [])));
         if((sl.id==='week' || sl.id==='month') && state.todoView!=='team'){
           // Match exactly what clicking into this list actually shows: by default that's
           // narrowed to "assigned to me" only, not everything in my broader sphere — the
@@ -9492,6 +9814,7 @@ function renderMainContent(){
   if(state.mainView.type==='list') return renderListMain(state.mainView.id);
   // smart list
   const id = state.mainView.id;
+  { const slE = smartListsArr.find(x=>x.id===id); if(slUsesEngine(slE)) return renderSlEntityMain(slE); }
   if(id==='allDeals') return renderAllDealsMain();
   if(id==='archivedDeals') return renderArchivedDealsMain();
   if(id==='archived') return renderArchivedMain();
@@ -13251,7 +13574,7 @@ function renderPortalChatBubble(m){
   if(m.role==='error'){
     return `<div style="align-self:flex-start;max-width:85%;background:var(--edge-light);color:var(--bad);padding:8px 12px;border-radius:12px 12px 12px 2px;font-size:13px;line-height:1.4;">${escapeHtml(m.text)}</div>`;
   }
-  const bubble = `<div style="align-self:flex-start;max-width:85%;background:#fff;border:1px solid var(--line);color:var(--ink);padding:8px 12px;border-radius:12px 12px 12px 2px;font-size:13px;line-height:1.4;white-space:pre-wrap;">${escapeHtml(m.text)}</div>`;
+  const bubble = `<div style="align-self:flex-start;max-width:85%;background:#fff;border:1px solid var(--line);color:var(--ink);padding:8px 12px;border-radius:12px 12px 12px 2px;font-size:13px;line-height:1.4;white-space:pre-wrap;">${edgyLinkify(m.text)}</div>`;
   if(!m.items || !m.items.length) return bubble;
   // Clickable chips for whatever real records the assistant actually looked up this turn
   // — jumps straight into the same to-do/client screens the rest of the Portal uses,
@@ -13263,6 +13586,29 @@ function renderPortalChatBubble(m){
     return `<button class="chat-item-chip" data-open-client="${escapeAttr(it.listId)}|${escapeAttr(it.id)}" title="Open this account">${it.listId==='listings'?'🏢':'👤'} ${escapeHtml(it.label)}</button>`;
   }).join('');
   return bubble + `<div style="align-self:flex-start;max-width:100%;display:flex;flex-wrap:wrap;gap:6px;">${chips}</div>`;
+}
+// Edgy's answers: any deal / Client / Listing name it mentions becomes a link that opens it.
+// Names shared by more than one record (e.g. two deals both called "Lease") are left plain.
+let _edgyIdx = null, _edgyIdxAt = 0;
+function edgyNameIndex(){
+  if(_edgyIdx && Date.now()-_edgyIdxAt < 5000) return _edgyIdx;
+  const map = new Map(); const add = (name, target)=>{ const k = String(name||'').trim().toLowerCase(); if(k.length<4) return; if(map.has(k)) map.get(k).dup = true; else map.set(k, {name:String(name).trim(), target}); };
+  const me = state.currentUser && state.currentUser.id;
+  db.lists.filter(l=>l.type==='deep').forEach(l=>(l.clients||[]).forEach(c=>{
+    if(!canViewClientLocally(l.id, c.id)) return;
+    add(c.name, `client|${l.id}|${c.id}|`);
+    (c.deals||[]).forEach(d=>{ if(d.name && d.name.trim().toLowerCase()!==c.name.trim().toLowerCase()) add(d.name, `deal|${l.id}|${c.id}|${d.id}`); });
+  }));
+  const entries = [...map.values()].filter(e=>!e.dup).sort((a,b)=>b.name.length-a.name.length);
+  const esc = x=>escapeHtml(x).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const re = entries.length ? new RegExp('(^|[^A-Za-z0-9])(' + entries.map(e=>esc(e.name)).join('|') + ')(?![A-Za-z0-9])', 'gi') : null;
+  const byKey = new Map(entries.map(e=>[escapeHtml(e.name).toLowerCase(), e.target]));
+  _edgyIdx = {re, byKey}; _edgyIdxAt = Date.now(); return _edgyIdx;
+}
+function edgyLinkify(text){
+  const html = escapeHtml(text||''); const ix = edgyNameIndex(); if(!ix.re) return html;
+  return html.replace(ix.re, (all, pre, name)=>{ const t = ix.byKey.get(name.toLowerCase()); if(!t) return all;
+    return `${pre}<a href="#" class="edgy-link" data-edgyopen="${escapeAttr(t)}" style="color:var(--edge);font-weight:600;text-decoration:underline;">${name}</a>`; });
 }
 function extractPortalChatItems(newMessages){
   if(!Array.isArray(newMessages)) return [];
@@ -13375,6 +13721,14 @@ function renderPortalChatWidget(){
   el.querySelectorAll('[data-open-todo]').forEach(b=>b.onclick=()=>{
     state.portalChatOpen=false;
     openTodoDetail(b.dataset.openTodo);
+    render();
+  });
+  el.querySelectorAll('[data-edgyopen]').forEach(a=>a.onclick=(ev)=>{
+    ev.preventDefault();
+    const [kind, listId, clientId, dealId] = a.dataset.edgyopen.split('|');
+    if(kind==='deal') state.modalStack = withPageScroll([{kind:'client', listId, clientId, viewMode:'all'}, {kind:'deal', listId, clientId, dealId}]);
+    else openClientModal(listId, clientId);
+    state.portalChatOpen=false; // conversation is kept; reopening Edgy shows it again
     render();
   });
   el.querySelectorAll('[data-open-client]').forEach(b=>b.onclick=()=>{
@@ -13808,6 +14162,14 @@ function renderDealStageChart(userId, yearFilter){
   }).join('');
   return totalHtml + bars;
 }
+// 2026-12-12 (Michael): Dashboard "Expiring Soon" lines open the Listing / the Client's deal.
+function expOpen(listId, clientId, dealId){
+  if(!canViewClientLocally(listId, clientId)){ alert('You are not listed as a user on the account.'); return; }
+  const frames = [{kind:'client', listId, clientId, viewMode:'all'}];
+  if(dealId) frames.push({kind:'deal', listId, clientId, dealId});
+  state.modalStack = withPageScroll(frames);
+  render();
+}
 function renderExpiringItemsWidget(userId){
   const today = todayDate();
   // Negative days = already expired. No lower bound on how far past — this is meant to
@@ -13861,7 +14223,7 @@ function renderExpiringItemsWidget(userId){
       return `
       <div style="margin-bottom:8px;">
         <div style="font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:.02em;color:${b.color};margin-bottom:2px;">${b.label} (${bucketItems.length})</div>
-        ${bucketItems.map(i=>`<div class="tiny" style="padding:2px 0;">${escapeHtml(i.label)} — ${i.days<0 ? `${Math.abs(i.days)} day${Math.abs(i.days)===1?'':'s'} ago` : `${i.days} day${i.days===1?'':'s'}`}</div>`).join('')}
+        ${bucketItems.map(i=>`<div class="tiny" style="padding:2px 0;"><a href="#" onclick="expOpen('${i.listId}','${i.clientId}','${i.dealId||''}');return false;" style="color:inherit;text-decoration:underline dotted;" title="Open">${escapeHtml(i.label)}</a> — ${i.days<0 ? `${Math.abs(i.days)} day${Math.abs(i.days)===1?'':'s'} ago` : `${i.days} day${i.days===1?'':'s'}`}</div>`).join('')}
       </div>`;
     }).join('');
     return `
