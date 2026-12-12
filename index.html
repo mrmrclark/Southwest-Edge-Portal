@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-12-12 edgy-links';
+const APP_BUILD = '2026-12-12 deal-counts';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -10397,6 +10397,22 @@ document.addEventListener('click', async e=>{
   flashToast(`"${name.trim()}" added to Client Specs for every Client.`);
   renderPreservingScroll('.modal-body');
 });
+// Client / Listing row count (2026-12-12): prospects are not deals until LOI, so the row shows
+// "X deals · Y prospects" followed by a count for every stage (desktop). Dead and complete left out.
+function acctStageSummary(c){
+  const open = (c.deals||[]).filter(d=>!d.complete && d.stage!=='dead');
+  const pros = open.filter(d=>!d.stage || d.stage==='prospect').length;
+  const deals = open.length - pros;
+  let html = `<span style="font-weight:600;">${deals} deal${deals===1?'':'s'}</span><span>· ${pros} prospect${pros===1?'':'s'}</span>`;
+  if(!state.isMobile && deals){
+    const order = ['loi','signedLOI','negotiating','inEscrow','signedLease','closedEscrow'];
+    const counts = {}; open.forEach(d=>{ if(d.stage && d.stage!=='prospect') counts[d.stage] = (counts[d.stage]||0)+1; });
+    const keys = [...order.filter(k=>counts[k]), ...Object.keys(counts).filter(k=>!order.includes(k))];
+    html += keys.map(k=>{ const st = (typeof LSR_STAGE_MAP!=='undefined' && LSR_STAGE_MAP[k]) || null;
+      return `<span class="pill" style="font-size:11px;${st&&st.color?`background:${st.color}22;color:${st.color};`:''}">${escapeHtml(slStageName(k))} ${counts[k]}</span>`; }).join('');
+  }
+  return html;
+}
 function renderListMain(listId){
   let l = db.lists.find(x=>x.id===listId);
   if(!l) return '';
@@ -10420,7 +10436,7 @@ function renderListMain(listId){
         <div class="nav-icon" style="font-size:20px;">🏷️</div>
         <div class="row-body">
           <div class="row-title">${escapeHtml(c.name)}</div>
-          <div class="row-meta"><span>${openDeals} active ${l.id==='listings'?'deal':'site'}${openDeals===1?'':'s'}</span></div>
+          <div class="row-meta" style="flex-wrap:wrap;gap:6px;">${acctStageSummary(c)}</div>
         </div>
         ${isListingsRow ? `
         <div style="display:flex;gap:6px;flex-shrink:0;" data-stopprop="1">
