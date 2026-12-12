@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-12-12 deal-counts2';
+const APP_BUILD = '2026-12-12 deal-counts3';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -10400,12 +10400,12 @@ document.addEventListener('click', async e=>{
 // Client / Listing row count (2026-12-12): prospects are not deals until LOI, so the row shows
 // "X deals · Y prospects" followed by a count for every stage (desktop). Dead and complete left out.
 function acctStageSummary(c){
-  const open = (c.deals||[]).filter(d=>!d.complete && d.stage!=='dead');
+  const open = (c.deals||[]).filter(d=>!d.complete && d.stage!=='dead' && d.stage!=='closedEscrow'); // closed deals not shown
   const pros = open.filter(d=>!d.stage || d.stage==='prospect').length;
   const deals = open.length - pros;
   let html = `<span style="font-weight:600;">${deals} active deal${deals===1?'':'s'}</span><span>· ${pros} prospect${pros===1?'':'s'}</span>`;
   if(!state.isMobile && deals){
-    const order = ['closedEscrow','signedLease','inEscrow','negotiating','signedLOI','loi']; // highest stage first, LOI last
+    const order = ['signedLease','inEscrow','negotiating','signedLOI','loi']; // highest stage first, LOI last
     const counts = {}; open.forEach(d=>{ if(d.stage && d.stage!=='prospect') counts[d.stage] = (counts[d.stage]||0)+1; });
     const keys = [...order.filter(k=>counts[k]), ...Object.keys(counts).filter(k=>!order.includes(k))];
     html += keys.map(k=>{ const st = (typeof LSR_STAGE_MAP!=='undefined' && LSR_STAGE_MAP[k]) || null;
