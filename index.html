@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-12-12 deal-counts4';
+const APP_BUILD = '2026-12-15 edgy-full';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -13833,7 +13833,7 @@ function toggleChatVoiceInput(){
 }
 // "Edgy, start Operation Cold Calls for I-10 & Litchfield — Anthony and Lexi, 10 each."
 // Handled right here in the Portal (no AI needed), so the code word always works the same way.
-function ccWords(s){ return String(s||'').toLowerCase().split(/\s+/).map(w=>w.replace(/[^a-z0-9]/g,'')).filter(Boolean); }
+function ccWords(s){ return String(s||'').toLowerCase().split(/[^a-z0-9]+/).map(w=>w.replace(/^i(\d+)$/,'$1')).filter(w=>w && w!=='i'); } // "I-10" and "I 10" both → "10"
 function ccFindListing(text){
   const l = db.lists.find(x=>x.id==='listings'); if(!l) return {match:null, ties:[]};
   const tw = new Set(ccWords(text)); const skip = new Set(['swc','nec','nwc','sec','the','and','of','at','center','plaza']);
@@ -13847,7 +13847,8 @@ function ccFindListing(text){
 }
 function ccChatCommand(text){
   const t = String(text||'');
-  const isOp = /operation\s+cold\s*calls?/i.test(t) || /\b(start|pause|resume|stop|status|change)\b[^.]*\bcold\s*calls?\b/i.test(t);
+  // 2026-12-15: voice typing often hears "code calls" / "cold call" — accept those too.
+  const isOp = /operation\s+(cold|code|gold|called)\s*calls?/i.test(t) || /\b(start|pause|resume|stop|status|change|cancel|end)\b[^.]*\b(cold|code)\s*calls?\b/i.test(t);
   if(!isOp) return false;
   const lower = t.toLowerCase();
   const action = /\b(stop|end|cancel|kill)\b/.test(lower) ? 'stop' : /\bpause\b/.test(lower) ? 'pause'
@@ -13855,10 +13856,7 @@ function ccChatCommand(text){
     : /\b(change|set|switch|make it|bump)\b/.test(lower) ? 'change' : 'start';
   const say = (msg)=>{ state.portalChatMessages.push({role:'user', text:t}); state.portalChatMessages.push({role:'assistant', text:msg}); render(); };
   const {match:listing, ties} = ccFindListing(t);
-  if(!listing){
-    say(ties.length ? `Which listing? I found: ${ties.map(c=>c.name).join(', ')}. Say it again with the full name.` : `Which listing? Say "Operation Cold Calls for" and the listing name, e.g. "Start Operation Cold Calls for I-10 & Litchfield."`);
-    return true;
-  }
+  if(!listing) return false; // can't tell which Listing — let Edgy (AI) work it out; it has a cold_calls tool now
   const callers = USERS.filter(u=>u.authId && new RegExp(`\\b${u.name.split(' ')[0]}\\b`, 'i').test(t)).map(u=>u.authId);
   const nm = t.match(/\b(\d{1,2})\s*(each|apiece|calls?|a week|per (person|week|caller))\b/i);
   const per = nm ? Math.min(50, parseInt(nm[1],10)) : null;
@@ -13919,6 +13917,7 @@ async function sendPortalChatMessage(text){
     } else {
       const items = extractPortalChatItems(data.newMessages);
       ccFromChat(data.newMessages);
+      if(data.changed){ try{ await fetchAllAppDataFromSupabase(); }catch(e){ console.warn('refresh after Edgy change failed', e); } } // Edgy changed something — show it
       if(Array.isArray(data.newMessages)) state.portalChatHistory.push(...data.newMessages);
       state.portalChatMessages.push({role:'assistant', text: data.reply || "(no response)", items});
     }
