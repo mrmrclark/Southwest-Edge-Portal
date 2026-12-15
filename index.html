@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-12-15 edgy-full';
+const APP_BUILD = '2026-12-15 offers-all';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -1698,9 +1698,8 @@ async function handleStageTransition(sourceTable, sourceId, clientId, dealName, 
 // Fires the instant a stage dropdown crosses into LOI-or-above — called directly
 // from the dropdown's onchange, not deferred until Save.
 function checkOfferPrompt(sourceTable, sourceId, clientId, dealName, oldStage, newStage){
-  if(newStage==='loi' && oldStage!=='loi'){
-    state.qualifiedOfferPrompt = {sourceTable, sourceId, clientId, dealName};
-  }
+  // 2026-12-15 (Michael): no more "Qualified Offer?" popup — every offer (move to LOI) counts.
+  if(newStage==='loi' && oldStage!=='loi') recordOfferSilently(sourceTable, sourceId, clientId);
 }
 // Simple "documents in the File Server" reminder — fires immediately on the dropdown
 // change, OK-only, no checklist. Separate from the David/Gina broker review workflow.
@@ -1752,6 +1751,12 @@ async function markBrokerReviewApproved(reviewId, todoId){
   }
   flashToast('Designated Broker approval recorded.');
   render();
+}
+async function recordOfferSilently(sourceTable, sourceId, clientId){
+  const row = {source_table:sourceTable, source_id:sourceId, client_id:clientId, qualified:true, marked_by: localUserIdToAuthId(state.currentUser.id)};
+  const { data, error } = await supabaseClient.from('deal_offers').insert(row).select().single();
+  if(error){ console.error('recordOfferSilently error:', error); flashToast('Could not record the offer (' + error.message + ')'); return; }
+  db.dealOffers.push({id:data.id, sourceTable, sourceId, clientId, qualified:true, markedAt:data.marked_at});
 }
 async function saveQualifiedOffer(sourceTable, sourceId, clientId, qualified){
   const row = {source_table:sourceTable, source_id:sourceId, client_id:clientId, qualified, marked_by: localUserIdToAuthId(state.currentUser.id)};
