@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-12-17 board-back';
+const APP_BUILD = '2026-12-17 menu-dash';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -10668,6 +10668,7 @@ function renderAdminMenu(){
   const isDBRole = state.currentUser.role==='Admin' || state.currentUser.role==='FullAccess';
   return `
   <div class="admin-menu">
+    <div class="admin-item" data-action="goToDashboard">🏠 Dashboard</div>
     ${isAdmin ? `<div class="admin-item" data-action="adminPending">🆕 Pending User Requests ${pendingUsers.length? `<span class="nav-count urgent" style="margin-left:auto;">${pendingUsers.length}</span>`:''}</div>` : ''}
     ${isAdmin ? `<div class="admin-item" data-action="adminFullTeam">👥 Full Team To-Do's (unfiltered)</div>` : ''}
     ${!state.isMobile ? `<div class="admin-item" data-action="adminImportTodos">⬆️ Import To-Do's (CSV)</div>` : ''}
@@ -10678,7 +10679,6 @@ function renderAdminMenu(){
     ${isAdmin ? `<div class="admin-item" data-action="adminTimes">⏱️ Email Send Times</div>` : ''}
     ${isAdmin ? `<div class="admin-item" data-action="adminReset">🔑 Reset a Password</div>` : ''}
     ${(false && isDBRole) ? `<div class="admin-item" data-action="openBrokerReviewLog">📋 Broker Review Log</div>` : ''}
-    <div class="admin-item" data-action="goToDashboard">🏠 Dashboard</div>
     <div class="admin-item" data-action="openGeocodeIssues">📍 Geocoding Issues</div>
     ${!state.isMobile ? `<div class="admin-item" data-action="openLoiImport">✨ Import Deal Document (AI)</div>` : ''}
   </div>`;
