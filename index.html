@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-12-17 closed-out';
+const APP_BUILD = '2026-12-17 board-back';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -5806,7 +5806,7 @@ function renderProjectsBoardsMain(){
   // Desktop: Monday-style second panel on the left (boards list + folders). Phones: tabs.
   return `<div class="bd-layout ${bdNavCollapsed()?'nav-collapsed':''}">
     ${bdNavHtml(boards, b, legacy)}
-    <div class="bd-main"><div class="bd-mobile-only">${tabs}</div>${main}<div class="bd-mobile-only">${bdLegacyHtml(legacy, b)}</div></div>
+    <div class="bd-main">${state.boardReturnTo && b && state.boardReturnTo.boardId===b.id ? `<button class="btn secondary sm" data-bd="boardBack" style="margin-bottom:10px;">← Back</button>` : ''}<div class="bd-mobile-only">${tabs}</div>${main}<div class="bd-mobile-only">${bdLegacyHtml(legacy, b)}</div></div>
   </div>`;
 }
 function bdNavWidth(){ if(!state.bdNavWidth){ try { state.bdNavWidth = parseInt(localStorage.getItem('edgeBdNavWidth'),10) || 230; } catch(e){ state.bdNavWidth = 230; } } return state.bdNavWidth; }
@@ -6389,7 +6389,12 @@ document.addEventListener('click', ev=>{
   switch(k){
     case 'closePop': state.bdPop=null; render(); return;
     case 'tab': setActiveBoard(el.dataset.board); render(); return;
-    case 'openListBoard': setActiveBoard(el.dataset.board); state.mainView={type:'projects'}; state.modalStack=[]; render(); return;
+    case 'openListBoard': // 2026-12-17: remember where we came from so the board shows a "← Back" button
+      state.boardReturnTo = {boardId:el.dataset.board, mainView:JSON.parse(JSON.stringify(state.mainView||{})), modalStack:JSON.parse(JSON.stringify(state.modalStack||[])), scroll:(document.querySelector('.content')||{}).scrollTop||0};
+      setActiveBoard(el.dataset.board); state.mainView={type:'projects'}; state.modalStack=[]; render(); return;
+    case 'boardBack': { const r = state.boardReturnTo; state.boardReturnTo = null; if(!r){ render(); return; }
+      state.mainView = r.mainView; state.modalStack = r.modalStack; render();
+      requestAnimationFrame(()=>{ const ct = document.querySelector('.content'); if(ct) ct.scrollTop = r.scroll; }); return; }
     case 'acctNewProject': openAccountNewProject(el.dataset.listid, el.dataset.client); return;
     case 'acctKickoff': createKickoffProject(el.dataset.listid, el.dataset.client); return;
     case 'editKickoff': state.kickoffEditor = {boardId: el.dataset.board}; render(); return;
