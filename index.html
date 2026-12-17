@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-12-17 back-scroll';
+const APP_BUILD = '2026-12-17 closed-out';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -4821,7 +4821,7 @@ function slDealCond(r, c){
     case 'side': return r.listId===v;
     case 'account': { const hit = cl.id===v; return c.op==='isnot' ? !hit : hit; }
     case 'dealType': return v==='blank' ? !d.dealType : d.dealType===v;
-    case 'finished': { const f = (d.complete || d.stage==='closedEscrow') && !!(d.commission1Paid && d.commission2Paid); return v==='yes' ? f : !f; }
+    case 'finished': { const f = isClosedOut(d); return v==='yes' ? f : !f; }
     case 'complete': return v==='yes' ? !!d.complete : !d.complete;
     case 'caExec': return v==='yes' ? !!d.caExecuted : !d.caExecuted;
     case 'caExp': { const n = slDaysFromToday(d.caExpirationDate);
@@ -9516,7 +9516,7 @@ function allDealsList(){
     l.clients.forEach(c=>{
       c.deals.forEach(d=>{
         if(!d.stage || d.stage==='prospect' || d.stage==='dead') return; // Prospects and Dead — excluded, this list is active deals only
-        const isDone = d.complete || d.stage==='closedEscrow'; // Open for Business or Closed Escrow
+        const isDone = d.complete || d.stage==='closedEscrow' || d.stage==='signedLease'; // Open for Business, Closed Escrow, or Signed Lease (2026-12-17)
         const fullyPaid = !!(d.commission1Paid && d.commission2Paid);
         if(isDone && fullyPaid) return; // truly finished, nothing left to track — excluded
         out.push({deal:d, client:c, listId:l.id});
@@ -9541,9 +9541,7 @@ function archivedDealsList(){
   db.lists.filter(l=>l.type==='deep').forEach(l=>{
     l.clients.forEach(c=>{
       c.deals.forEach(d=>{
-        const isDone = d.complete || d.stage==='closedEscrow';
-        const fullyPaid = !!(d.commission1Paid && d.commission2Paid);
-        if(isDone && fullyPaid) out.push({deal:d, client:c, listId:l.id});
+        if(isClosedOut(d)) out.push({deal:d, client:c, listId:l.id}); // 2026-12-17: includes fully paid Signed Lease
       });
     });
   });
@@ -16177,15 +16175,19 @@ function sortDealRowsByName(rows){
 }
 // Groups a client's Sites/Deals list into collapsible sub-sections. "Open for Business"
 // (d.complete) takes priority over stage — a deal lives in exactly one group.
+// 2026-12-17 (Michael): "Closed Out" = signed / opened / closed AND both commission halves paid.
+// Those deals leave their stage group (e.g. a fully paid Signed Lease no longer sits in Signed Lease).
+function isClosedOut(d){ return !!(d.commission1Paid && d.commission2Paid) && (!!d.complete || d.stage==='signedLease' || d.stage==='closedEscrow'); }
 const DEAL_GROUPS = {
-  openForBusiness: {title:'Open for Business', color:'#00A65A', match:d=>!!d.complete},
-  signedLease:     {title:'Signed Lease',      color:'#E8951E', match:d=>!d.complete && d.stage==='signedLease'},
+  closedOut:       {title:'Closed Out',        color:'#5B6B7F', match:d=>isClosedOut(d)},
+  openForBusiness: {title:'Open for Business', color:'#00A65A', match:d=>!!d.complete && !isClosedOut(d)},
+  signedLease:     {title:'Signed Lease',      color:'#E8951E', match:d=>!d.complete && d.stage==='signedLease' && !isClosedOut(d)},
   negotiating:     {title:'Negotiating Lease / PSA', color:'#E0469A', match:d=>!d.complete && d.stage==='negotiating'},
   signedLOI:       {title:'Signed LOI',        color:'#00A65A', match:d=>!d.complete && d.stage==='signedLOI'},
   loi:             {title:'LOI',               color:'#00A65A', match:d=>!d.complete && d.stage==='loi'},
   prospects:       {title:'Prospects',         color:'#8A8378', match:d=>!d.complete && (!d.stage || d.stage==='prospect')},
   inEscrow:        {title:'In Escrow',         color:'#E0469A', match:d=>!d.complete && d.stage==='inEscrow'},
-  closedEscrow:    {title:'Closed Escrow',     color:'#E8951E', match:d=>!d.complete && d.stage==='closedEscrow'},
+  closedEscrow:    {title:'Closed Escrow',     color:'#E8951E', match:d=>!d.complete && d.stage==='closedEscrow' && !isClosedOut(d)},
   dead:            {title:'Dead',              color:'#8A7D6E', match:d=>!d.complete && d.stage==='dead'},
 };
 function renderDealGroupsInClient(l,c){
@@ -16195,7 +16197,7 @@ function renderDealGroupsInClient(l,c){
   // currently in that stage — a fixed position, not one that shifts around based on
   // what's in it. Dead stays last — it's a terminal, out-of-the-running state, not
   // part of the normal progression.
-  const order = ['signedLease','inEscrow','negotiating','signedLOI','loi','prospects','closedEscrow','openForBusiness','dead'];
+  const order = ['signedLease','inEscrow','negotiating','signedLOI','loi','prospects','closedEscrow','openForBusiness','closedOut','dead'];
   return order.map(k=>renderDealGroupSection(l, c, {key:k, ...DEAL_GROUPS[k]}, rowsByKey[k])).join('');
 }
 function renderDealGroupSection(l, c, g, rows){
