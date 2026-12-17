@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-12-17 search-remove';
+const APP_BUILD = '2026-12-17 back-scroll';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -15814,7 +15814,15 @@ function closeModalStack(){
     });
   }
 }
-function popModalTo(index){ state.modalStack = state.modalStack.slice(0, index+1); state.reopenMapAfterDealClose=null; render(); }
+// 2026-12-17 (Michael): going back with the breadcrumb (e.g. "Dutch Bros") now returns to the same spot
+// in the window underneath, like ✕ / Save & Close already did — it used to jump to wherever the page landed.
+function popModalTo(index){
+  const above = state.modalStack[index+1];
+  const top = above && typeof above.parentScrollTop==='number' ? above.parentScrollTop : null;
+  setScrollPin(top);
+  state.modalStack = state.modalStack.slice(0, index+1); state.reopenMapAfterDealClose=null; render();
+  if(top!=null) requestAnimationFrame(()=>{ const bs = document.querySelectorAll('.modal-overlay .modal-body'); const b = bs[bs.length-1] || document.querySelector('.modal-body'); if(b) b.scrollTop = top; });
+}
 // Shared by the ✕ button and the Escape key — always steps back exactly ONE level of
 // the Client/Deal/Prospect/Entry hierarchy (never collapses the whole stack), and if
 // that level has real fields that only save on an explicit button click (Deal Terms,
