@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-12-15 offers-all';
+const APP_BUILD = '2026-12-17 search-remove';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -15707,6 +15707,77 @@ function openDealModal(listId, clientId, dealId){
   const parentScroller = document.querySelector('.modal-body');
   state.modalStack.push({kind:'deal', listId, clientId, dealId, parentScrollTop: parentScroller ? parentScroller.scrollTop : null});
 }
+// 2026-12-17 (Michael): search box in the Client / Listing window header — find a deal (or, on a Listing,
+// a prospect) by name, building, suite, tracker or stage in big accounts like Dutch Bros. Click (or Enter) opens it.
+function acctSearchMatches(listId, clientId, q){
+  const l = db.lists.find(x=>x.id===listId); const c = l && l.clients.find(x=>x.id===clientId); if(!c) return [];
+  const toks = String(q||'').toLowerCase().split(/\s+/).filter(Boolean); if(!toks.length) return [];
+  const hit = hay => { const h = hay.toLowerCase(); return toks.every(t=>h.includes(t)); };
+  const out = [];
+  (c.deals||[]).forEach(d=>{ const tr = USERS.find(u=>isSameUser(d.trackerUserId, u.id));
+    if(hit(`${d.name||''} ${d.building||''} ${d.spaceNum||''} ${tr?tr.name:''} ${slStageName(d.stage)}`)) out.push({kind:'deal', id:d.id, name:d.name||'(no name)', sub:`${slStageName(d.stage)}${tr?' · '+tr.name:''}`, dead:d.stage==='dead'?1:0}); });
+  if(listId==='listings') (c.prospects||[]).forEach(p=>{ if(hit(`${p.tenantName||''}`)) out.push({kind:'prospect', id:p.id, name:p.tenantName||'(no name)', sub:`Prospect · ${slStageName(p.stage)}`, dead:p.stage==='dead'?1:0}); });
+  out.sort((a,b)=> (a.dead-b.dead) || a.name.localeCompare(b.name));
+  return out;
+}
+document.addEventListener('input', ev=>{
+  const inp = ev.target.closest && ev.target.closest('[data-acctsearch]'); if(!inp) return;
+  const box = inp.parentElement.querySelector('.acct-search-results'); const [listId, clientId] = inp.dataset.acctsearch.split('|');
+  const q = inp.value.trim(); if(!q){ box.style.display='none'; box.innerHTML=''; return; }
+  const res = acctSearchMatches(listId, clientId, q);
+  box.innerHTML = res.length ? `<div class="tiny" style="padding:8px 12px;color:var(--ink-soft);">${res.length} match${res.length===1?'':'es'}</div>` + res.slice(0,50).map(r=>`<div data-acctsearchopen="${r.kind}|${listId}|${clientId}|${r.id}" style="padding:8px 12px;border-top:1px solid var(--line-soft);cursor:pointer;${r.dead?'opacity:.55;':''}" onmouseover="this.style.background='#f6f7fb'" onmouseout="this.style.background=''"><div style="font-weight:600;font-size:13px;">${escapeHtml(r.name)}</div><div class="tiny" style="color:var(--ink-soft);">${escapeHtml(r.sub)}</div></div>`).join('')
+    : `<div class="tiny" style="padding:10px 12px;color:var(--ink-soft);">No matches.</div>`;
+  box.style.display='block';
+});
+document.addEventListener('keydown', ev=>{
+  const inp = ev.target.closest && ev.target.closest('[data-acctsearch]'); if(!inp) return;
+  ev.stopPropagation();
+  if(ev.key==='Escape'){ inp.value=''; inp.parentElement.querySelector('.acct-search-results').style.display='none'; }
+  if(ev.key==='Enter'){ ev.preventDefault(); const first = inp.parentElement.querySelector('[data-acctsearchopen]'); if(first) first.click(); }
+}, true);
+document.addEventListener('click', ev=>{
+  const r = ev.target.closest && ev.target.closest('[data-acctsearchopen]');
+  if(r){ ev.preventDefault(); ev.stopPropagation(); const [kind, listId, clientId, id] = r.dataset.acctsearchopen.split('|');
+    if(kind==='deal') openDealModal(listId, clientId, id); else openLSRProspect(clientId, id);
+    render(); return; }
+  if(!(ev.target.closest && ev.target.closest('[data-acctsearch]'))) document.querySelectorAll('.acct-search-results').forEach(b=>b.style.display='none');
+}, true);
+
+// 2026-12-17 (Michael): "Remove" next to every "Change contact". Removing the 1st contact moves the
+// 2nd/3rd up so nothing gets hidden. Only unlinks — the contact stays in Contacts.
+function removeContactSlot(kind, a, b, c, slot){
+  if(kind==='client'){
+    const list = db.lists.find(l=>l.type==='deep' && l.clients.some(x=>x.id===a)); const client = list.clients.find(x=>x.id===a);
+    const arr = [client.primary, client.secondContactId, client.thirdContactId];
+    arr.splice({primary:0, second:1, third:2}[slot], 1); arr.push(null);
+    const [p1, p2, p3] = arr.map(x=>x||null);
+    client.primary = p1; client.secondContactId = p2; client.thirdContactId = p3;
+    supaUpdateClientContact(client, list.id);
+    supabaseClient.from('client_secondary_contacts').delete().eq('client_id', client.id)
+      .then(()=>{ const rows = [p2?{client_id:client.id, contact_id:p2, slot:'second'}:null, p3?{client_id:client.id, contact_id:p3, slot:'third'}:null].filter(Boolean);
+        return rows.length ? supabaseClient.from('client_secondary_contacts').insert(rows) : {error:null}; })
+      .then(({error})=>{ if(error) console.error('secondary contact sync error:', error); });
+  } else if(kind==='deal'){
+    const l = db.lists.find(x=>x.id===a); const client = l.clients.find(x=>x.id===b); const d = client.deals.find(x=>x.id===c);
+    const arr = [d.contactId, d.secondContactId, d.thirdContactId];
+    arr.splice({primary:0, second:1, third:2}[slot], 1); arr.push(null);
+    [d.contactId, d.secondContactId, d.thirdContactId] = arr.map(x=>x||null);
+    supaUpdateDeal(d, client.id);
+  } else if(kind==='prospect'){
+    const listing = db.lists.find(x=>x.id==='listings').clients.find(x=>x.id===a); const p = listing.prospects.find(x=>x.id===b);
+    p.contactId = null; supaUpdateProspect(p, listing.id);
+  } else if(kind==='entry'){
+    const l = db.lists.find(x=>x.id===a); const e = l.entries.find(x=>x.id===b);
+    e.contactId = null; supaUpdateEntry(e, l.id);
+  }
+  renderPreservingScroll('.modal-body');
+}
+document.addEventListener('click', ev=>{
+  const btn = ev.target.closest && ev.target.closest('[data-removecontact]'); if(!btn) return;
+  ev.preventDefault(); ev.stopPropagation();
+  const [kind, a, b, c, slot] = btn.dataset.removecontact.split('|');
+  removeContactSlot(kind, a, b, c, slot);
+}, true);
 function openEntryModal(listId, entryId){
   state.modalStack=withPageScroll([{kind:'entry', listId, entryId}]);
 }
@@ -15866,6 +15937,7 @@ function renderTopModalCard(){
         </div>
         <div class="modal-title-row">${brandLogoImg(brandName)}<div class="modal-title" style="flex:none;">${escapeHtml(titleText)}</div>${frame.kind==='client' && clientCanEdit ? `<button data-action="renameClient" data-listid="${frame.listId}" data-client="${frame.clientId}" title="Rename this ${frame.listId==='listings'?'listing':'client'}" style="background:none;border:none;color:rgba(255,255,255,.75);font-size:15px;margin-left:8px;cursor:pointer;padding:4px;">✏️</button>` : ''}${frame.kind==='deal' && dealCanEdit ? `<button data-action="renameDeal" data-listid="${frame.listId}" data-client="${frame.clientId}" data-deal="${frame.dealId}" title="Rename this deal" style="background:none;border:none;color:rgba(255,255,255,.75);font-size:15px;margin-left:8px;cursor:pointer;padding:4px;">✏️</button>` : ''}${frame.kind==='entry' && entryCanEdit ? `<button data-action="renameEntry" data-listid="${frame.listId}" data-entry="${frame.entryId}" title="Rename this entry" style="background:none;border:none;color:rgba(255,255,255,.75);font-size:15px;margin-left:8px;cursor:pointer;padding:4px;">✏️</button>` : ''}</div>
       </div>
+      ${frame.kind==='client' ? `<div style="position:relative;margin-right:8px;"><input type="search" data-acctsearch="${frame.listId}|${frame.clientId}" placeholder="🔍 Search ${frame.listId==='listings'?'deals & prospects':'deals'}…" autocomplete="off" style="width:240px;padding:8px 12px;border:none;border-radius:8px;font-size:13px;"><div class="acct-search-results" style="display:none;position:absolute;top:calc(100% + 4px);right:0;width:340px;max-height:380px;overflow:auto;background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.18);z-index:50;"></div></div>` : ''}
       <button type="button" data-blankemail="1" title="New blank email" style="background:#fff;color:var(--edge);width:auto;height:auto;padding:8px 14px;white-space:nowrap;font-size:13px;font-weight:600;border:none;border-radius:8px;cursor:pointer;margin-right:8px;">✉️ Email</button>
       ${frame.kind==='deal' && dealCanEdit ? `<button class="btn sm" data-action="saveAndCloseDeal" style="background:#fff;color:var(--edge);">Save &amp; Close</button>` : ''}
       ${frame.kind==='client' && clientListId==='clients' ? `<button data-action="openClientMap" style="background:#fff;color:var(--edge);width:auto;min-width:130px;height:auto;padding:8px 14px;white-space:nowrap;font-size:13px;border:none;border-radius:8px;cursor:pointer;">🗺️ Map</button>` : ''}
@@ -15983,19 +16055,19 @@ function renderClientModalBody(l,c,viewMode,pendingDel){
     <div class="contact-card" style="flex:1;min-width:220px;">
       <div class="label">Primary Contact</div>
       ${contactRowCompact(c.primary)}
-      ${canEdit ? `<button class="btn secondary sm" style="margin-top:10px;" data-action="pickContact" data-client="${c.id}" data-slot="primary">${c.primary? 'Change contact':'Add Contact / Create New Contact'}</button>` : ''}
+      ${canEdit ? `<button class="btn secondary sm" style="margin-top:10px;" data-action="pickContact" data-client="${c.id}" data-slot="primary">${c.primary? 'Change contact':'Add Contact / Create New Contact'}</button>${c.primary ? `<button class="btn secondary sm" style="margin-top:10px;margin-left:6px;" data-removecontact="client|${c.id}|||primary" title="Remove this contact (it stays in Contacts)">✕ Remove</button>` : ''}` : ''}
     </div>
     ${(c.primary && !state.isMobile) ? `
     <div class="contact-card" style="flex:1;min-width:220px;">
       <div class="label">Second Contact</div>
       ${contactRowCompact(c.secondContactId)}
-      ${canEdit ? `<button class="btn secondary sm" style="margin-top:10px;" data-action="pickContact" data-client="${c.id}" data-slot="second">${c.secondContactId? 'Change contact':'Add Contact / Create New Contact'}</button>` : ''}
+      ${canEdit ? `<button class="btn secondary sm" style="margin-top:10px;" data-action="pickContact" data-client="${c.id}" data-slot="second">${c.secondContactId? 'Change contact':'Add Contact / Create New Contact'}</button>${c.secondContactId ? `<button class="btn secondary sm" style="margin-top:10px;margin-left:6px;" data-removecontact="client|${c.id}|||second" title="Remove this contact (it stays in Contacts)">✕ Remove</button>` : ''}` : ''}
     </div>` : ''}
     ${(c.primary && c.secondContactId && !state.isMobile) ? `
     <div class="contact-card" style="flex:1;min-width:220px;">
       <div class="label">Third Contact</div>
       ${contactRowCompact(c.thirdContactId)}
-      ${canEdit ? `<button class="btn secondary sm" style="margin-top:10px;" data-action="pickContact" data-client="${c.id}" data-slot="third">${c.thirdContactId? 'Change contact':'Add Contact / Create New Contact'}</button>` : ''}
+      ${canEdit ? `<button class="btn secondary sm" style="margin-top:10px;" data-action="pickContact" data-client="${c.id}" data-slot="third">${c.thirdContactId? 'Change contact':'Add Contact / Create New Contact'}</button>${c.thirdContactId ? `<button class="btn secondary sm" style="margin-top:10px;margin-left:6px;" data-removecontact="client|${c.id}|||third" title="Remove this contact (it stays in Contacts)">✕ Remove</button>` : ''}` : ''}
     </div>` : ''}
   </div>
   ${renderAccountProjectsSection(l, c, canEdit)}
@@ -16657,19 +16729,19 @@ function renderDealModalBody(l,c,d){
     <div class="contact-card" style="flex:1;min-width:220px;">
       <div class="label">Primary Site Contact</div>
       ${contactRow(d.contactId)}
-      ${canEdit ? `<button class="btn secondary sm" style="margin-top:10px;" data-action="pickDealContact" data-slot="primary" data-listid="${l.id}" data-client="${c.id}" data-deal="${d.id}">${d.contactId? 'Change contact':'Add Contact / Create New Contact'}</button>` : ''}
+      ${canEdit ? `<button class="btn secondary sm" style="margin-top:10px;" data-action="pickDealContact" data-slot="primary" data-listid="${l.id}" data-client="${c.id}" data-deal="${d.id}">${d.contactId? 'Change contact':'Add Contact / Create New Contact'}</button>${d.contactId ? `<button class="btn secondary sm" style="margin-top:10px;margin-left:6px;" data-removecontact="deal|${l.id}|${c.id}|${d.id}|primary" title="Remove this contact (it stays in Contacts)">✕ Remove</button>` : ''}` : ''}
     </div>
     ${!state.isMobile ? `
     <div class="contact-card" style="flex:1;min-width:220px;">
       <div class="label">Second Site Contact</div>
       ${contactRow(d.secondContactId)}
-      ${canEdit ? `<button class="btn secondary sm" style="margin-top:10px;" data-action="pickDealContact" data-slot="second" data-listid="${l.id}" data-client="${c.id}" data-deal="${d.id}">${d.secondContactId? 'Change contact':'Add Contact / Create New Contact'}</button>` : ''}
+      ${canEdit ? `<button class="btn secondary sm" style="margin-top:10px;" data-action="pickDealContact" data-slot="second" data-listid="${l.id}" data-client="${c.id}" data-deal="${d.id}">${d.secondContactId? 'Change contact':'Add Contact / Create New Contact'}</button>${d.secondContactId ? `<button class="btn secondary sm" style="margin-top:10px;margin-left:6px;" data-removecontact="deal|${l.id}|${c.id}|${d.id}|second" title="Remove this contact (it stays in Contacts)">✕ Remove</button>` : ''}` : ''}
     </div>` : ''}
     ${(d.secondContactId && !state.isMobile) ? `
     <div class="contact-card" style="flex:1;min-width:220px;">
       <div class="label">Third Site Contact</div>
       ${contactRow(d.thirdContactId)}
-      ${canEdit ? `<button class="btn secondary sm" style="margin-top:10px;" data-action="pickDealContact" data-slot="third" data-listid="${l.id}" data-client="${c.id}" data-deal="${d.id}">${d.thirdContactId? 'Change contact':'Add Contact / Create New Contact'}</button>` : ''}
+      ${canEdit ? `<button class="btn secondary sm" style="margin-top:10px;" data-action="pickDealContact" data-slot="third" data-listid="${l.id}" data-client="${c.id}" data-deal="${d.id}">${d.thirdContactId? 'Change contact':'Add Contact / Create New Contact'}</button>${d.thirdContactId ? `<button class="btn secondary sm" style="margin-top:10px;margin-left:6px;" data-removecontact="deal|${l.id}|${c.id}|${d.id}|third" title="Remove this contact (it stays in Contacts)">✕ Remove</button>` : ''}` : ''}
     </div>` : ''}
   </div>
   <div class="section-label">To-Do's</div>
@@ -17039,7 +17111,7 @@ function renderLSRProspectBody(l, listing, p){
   <div class="contact-card">
     <div class="label">Contact</div>
     ${contactRow(p.contactId)}
-    <button class="btn secondary sm" style="margin-top:10px;" data-action="lsrPickContact">${p.contactId?'Change contact':'Add Contact / Create New Contact'}</button>
+    <button class="btn secondary sm" style="margin-top:10px;" data-action="lsrPickContact">${p.contactId?'Change contact':'Add Contact / Create New Contact'}</button>${p.contactId ? `<button class="btn secondary sm" style="margin-top:10px;margin-left:6px;" data-removecontact="prospect|${listing.id}|${p.id}||" title="Remove this contact (it stays in Contacts)">✕ Remove</button>` : ''}
   </div>
   <div class="contact-card" style="background:#F3F0FB;border-color:#DCD3F5;">
     <div class="label" style="color:#6B46C1;">Broker</div>
@@ -17566,7 +17638,7 @@ function renderEntryModalBody(l,e){
   <div class="contact-card">
     <div class="label">Contact</div>
     ${contactRow(e.contactId)}
-    <button class="btn secondary sm" style="margin-top:10px;" data-action="pickEntryContact" data-entry="${e.id}" data-listid="${l.id}">${e.contactId? 'Change contact':'Add Contact / Create New Contact'}</button>
+    <button class="btn secondary sm" style="margin-top:10px;" data-action="pickEntryContact" data-entry="${e.id}" data-listid="${l.id}">${e.contactId? 'Change contact':'Add Contact / Create New Contact'}</button>${e.contactId ? `<button class="btn secondary sm" style="margin-top:10px;margin-left:6px;" data-removecontact="entry|${l.id}|${e.id}||" title="Remove this contact (it stays in Contacts)">✕ Remove</button>` : ''}
   </div>
   <div class="section-label">To-Do's</div>
   ${todoListWithPills(todos, `<div class="tiny" style="color:var(--ink-soft);padding:6px 0;">No follow-up set — add a to-do to keep this prospect moving.</div>`)}
