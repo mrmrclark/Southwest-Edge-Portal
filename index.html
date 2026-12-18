@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-12-17 menu-dash';
+const APP_BUILD = '2026-12-18 keep-focus';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -3515,7 +3515,20 @@ function visibleTodo(td){
 }
 
 /* ---------------- RENDER ROOT ---------------- */
+// 2026-12-18 (Michael): a background refresh redraws the screen; if you were typing in a box
+// (e.g. "What needs to happen?" on a new To-Do) the cursor used to jump out of it. Keep it there.
 function render(){
+  const ae = document.activeElement;
+  const keep = ae && ae.id && (ae.tagName==='INPUT' || ae.tagName==='TEXTAREA') ? {id:ae.id, s:ae.selectionStart, e:ae.selectionEnd} : null;
+  _renderInner();
+  if(keep){
+    const el = document.getElementById(keep.id);
+    if(el && el!==document.activeElement && (document.activeElement===document.body || !document.activeElement)){
+      try{ el.focus({preventScroll:true}); if(keep.s!=null) el.setSelectionRange(keep.s, keep.e); }catch(e){}
+    }
+  }
+}
+function _renderInner(){
   const app = document.getElementById('app');
   if(state.screen==='checking'){
     app.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;height:100vh;background:var(--canvas);">
