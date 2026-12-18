@@ -895,7 +895,7 @@ const EDGE_LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAARgAAA
 // normal for this specific key type; Google expects it to be visible in page source and
 // restricted by domain, via HTTP referrer restriction in Google Cloud Console, not hidden
 // like the other secrets in this app). Replace once Michael has generated a real key.
-const APP_BUILD = '2026-12-18 keep-focus';
+const APP_BUILD = '2026-12-18 pins';
 const GOOGLE_MAPS_JS_KEY = 'AIzaSyBMlIjvH2bpZK6mYJeNZSkQvM8TXQkCjDE';
 const CATEGORY_ORANGE_ICONS = ['💲','🏢','🎯','📋','☁️','🔧','✈️','🏛️','💎','📄','⭐','🗂️'];
 
@@ -7410,6 +7410,7 @@ function attachLoginHandlers(){
     u.authId = profile.id;
     if(!u.emailClient) u.emailClient = profile.email_client;
     if(profile.widget_order) state.widgetOrder = profile.widget_order;
+    state.pinnedAccounts = profile.pinned_accounts || {};
     if(profile.sidebar_lists_order && profile.sidebar_lists_order.length) sidebarListsOrder = profile.sidebar_lists_order;
     if(profile.default_smart_list_order && profile.default_smart_list_order.length) state.defaultSmartListOrder = profile.default_smart_list_order;
     u.notesList = await fetchPersonalNotes(profile.id);
@@ -10438,6 +10439,62 @@ function acctStageSummary(c){
   }
   return html;
 }
+// ---- Pinned accounts (personal, saved on the profile as {clients:[ids], listings:[ids]}) ----
+function acctPinList(listId){ const p = state.pinnedAccounts || {}; return Array.isArray(p[listId]) ? p[listId] : []; }
+function acctIsPinned(listId, id){ return acctPinList(listId).includes(id); }
+async function acctSavePins(){
+  const { error } = await supabaseClient.from('profiles').update({pinned_accounts: state.pinnedAccounts||{}}).eq('id', state.currentUser.authId);
+  if(error){ console.error('pin save error', error); flashToast('Could not save your pins (' + error.message + ')'); }
+}
+function acctTogglePin(listId, id){
+  const p = state.pinnedAccounts = {...(state.pinnedAccounts||{})};
+  let arr = acctPinList(listId).slice();
+  if(arr.includes(id)) arr = arr.filter(x=>x!==id);
+  else {
+    // A–Z until he drags; after a drag, new pins go to the bottom.
+    arr.push(id);
+    if(!(p._dragged||{})[listId]){ const l = db.lists.find(x=>x.id===listId); const nm = x=>((l.clients.find(c=>c.id===x)||{}).name||''); arr.sort((a,b)=>nm(a).localeCompare(nm(b))); }
+  }
+  p[listId] = arr; acctSavePins(); renderPreservingScroll('.content');
+}
+document.addEventListener('click', ev=>{
+  const b = ev.target.closest && ev.target.closest('[data-pinacct]'); if(!b) return;
+  ev.preventDefault(); ev.stopPropagation();
+  const [listId, id] = b.dataset.pinacct.split('|'); acctTogglePin(listId, id);
+}, true);
+// Drag to reorder (mouse and touch) using the ⠿ handle on pinned rows.
+(function(){
+  let drag = null;
+  document.addEventListener('pointerdown', ev=>{
+    const h = ev.target.closest && ev.target.closest('[data-pindrag]'); if(!h) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const row = h.closest('[data-pinrow]'); const list = row && row.parentElement; if(!row || !list) return;
+    drag = {row, list, listId:h.dataset.pindrag, moved:false};
+    row.style.opacity = '.6'; row.style.boxShadow = '0 6px 18px rgba(0,0,0,.18)';
+    try{ h.setPointerCapture(ev.pointerId); }catch(e){}
+  }, true);
+  document.addEventListener('pointermove', ev=>{
+    if(!drag) return; ev.preventDefault();
+    const rows = [...drag.list.querySelectorAll(':scope > [data-pinrow]')];
+    for(const r of rows){ if(r===drag.row) continue; const bx = r.getBoundingClientRect();
+      if(ev.clientY > bx.top && ev.clientY < bx.bottom){
+        if(ev.clientY < bx.top + bx.height/2) drag.list.insertBefore(drag.row, r); else drag.list.insertBefore(drag.row, r.nextSibling);
+        drag.moved = true; break; } }
+  }, true);
+  const end = ev=>{
+    if(!drag) return; const d = drag; drag = null;
+    d.row.style.opacity = ''; d.row.style.boxShadow = '';
+    if(!d.moved) return;
+    const order = [...d.list.querySelectorAll(':scope > [data-pinrow]')].map(r=>r.dataset.pinrow);
+    const p = state.pinnedAccounts = {...(state.pinnedAccounts||{})};
+    const rest = acctPinList(d.listId).filter(id=>!order.includes(id)); // pins hidden by a search keep their place at the end
+    p[d.listId] = [...order, ...rest]; p._dragged = {...(p._dragged||{}), [d.listId]:true};
+    acctSavePins(); renderPreservingScroll('.content');
+  };
+  document.addEventListener('pointerup', end, true); document.addEventListener('pointercancel', end, true);
+  // the row's own click would open the account after a drag — swallow it
+  document.addEventListener('click', ev=>{ if(ev.target.closest && ev.target.closest('[data-pindrag]')){ ev.preventDefault(); ev.stopPropagation(); } }, true);
+})();
 function renderListMain(listId){
   let l = db.lists.find(x=>x.id===listId);
   if(!l) return '';
@@ -10456,11 +10513,13 @@ function renderListMain(listId){
       const openDeals = c.deals.filter(d=>!d.complete && d.stage!=='dead').length; // 10/9: dead deals don't count
       const isListingsRow = l.id==='listings' && !state.isMobile;
       const isClientsRow = l.id==='clients' && !state.isMobile;
+      const pinned = acctIsPinned(l.id, c.id);
       return `
-      <div class="row-card" data-openclient="${c.id}" data-listid="${l.id}">
+      <div class="row-card${pinned?' pinned-row':''}" data-openclient="${c.id}" data-listid="${l.id}" ${pinned?`data-pinrow="${c.id}"`:''}>
+        ${pinned ? `<div class="pin-handle" data-pindrag="${l.id}" title="Drag to reorder" style="cursor:grab;touch-action:none;user-select:none;color:var(--ink-soft);font-size:18px;padding:0 4px;">⠿</div>` : ''}
         <div class="nav-icon" style="font-size:20px;">🏷️</div>
         <div class="row-body">
-          <div class="row-title">${escapeHtml(c.name)}</div>
+          <div class="row-title">${escapeHtml(c.name)} <button type="button" data-pinacct="${l.id}|${c.id}" title="${pinned?'Unpin':'Pin to top'}" style="background:none;border:none;cursor:pointer;font-size:14px;padding:0 4px;${pinned?'':'opacity:.35;filter:grayscale(1);'}">📌</button></div>
           <div class="row-meta" style="flex-wrap:wrap;gap:6px;">${acctStageSummary(c)}</div>
         </div>
         ${isListingsRow ? `
@@ -10474,12 +10533,17 @@ function renderListMain(listId){
       </div>`;
     };
     const byName = (a,b)=>a.name.localeCompare(b.name);
+    // 2026-12-18 (Michael): personal pins sit on top, in his own (dragged) order.
+    const pinIds = acctPinList(l.id);
+    const pinnedRows = pinIds.map(id=>l.clients.find(c=>c.id===id)).filter(Boolean);
+    const pinnedHtml = pinnedRows.length ? `<div class="nav-section-label" style="margin:2px 0 6px;">📌 Pinned</div><div data-pinlist="${l.id}">${pinnedRows.map(renderRow).join('')}</div><div style="height:10px;"></div>` : '';
+    const unpinned = l.clients.filter(c=>!pinIds.includes(c.id));
     if(state.currentUser.role==='Admin' || state.currentUser.role==='FullAccess'){
       const me = state.currentUser.id;
-      const mine = l.clients.filter(c=>c.createdBy===me || (c.authorizedUserIds||[]).includes(me)).sort(byName);
-      const others = l.clients.filter(c=>!(c.createdBy===me || (c.authorizedUserIds||[]).includes(me))).sort(byName);
+      const mine = unpinned.filter(c=>c.createdBy===me || (c.authorizedUserIds||[]).includes(me)).sort(byName);
+      const others = unpinned.filter(c=>!(c.createdBy===me || (c.authorizedUserIds||[]).includes(me))).sort(byName);
       const otherOpen = !!(state.otherAccountsOpen && state.otherAccountsOpen[l.id]);
-      return addBtn + mine.map(renderRow).join('') +
+      return addBtn + pinnedHtml + mine.map(renderRow).join('') +
         (others.length ? `
         <div class="nav-section-label" style="cursor:pointer;margin-top:10px;" data-action="toggleOtherAccounts" data-listid="${l.id}">
           <span>${otherOpen?'▾':'▸'} Other ${l.name} <span class="tiny" style="color:var(--ink-soft);">(${others.length} — you're not on ${others.length===1?'this one':'these'})</span></span>
@@ -10487,7 +10551,7 @@ function renderListMain(listId){
         ${otherOpen ? others.map(renderRow).join('') : ''}
         ` : '');
     }
-    return addBtn + l.clients.slice().sort(byName).map(renderRow).join('');
+    return addBtn + pinnedHtml + unpinned.slice().sort(byName).map(renderRow).join('');
   } else {
     const isAdmin = state.currentUser.role==='Admin';
     const me = state.currentUser.id;
@@ -20818,6 +20882,7 @@ async function portalTabHandoff(){
     u.authId = profile.id;
     if(!u.emailClient) u.emailClient = profile.email_client;
     if(profile.widget_order) state.widgetOrder = profile.widget_order;
+    state.pinnedAccounts = profile.pinned_accounts || {};
     if(profile.sidebar_lists_order && profile.sidebar_lists_order.length) sidebarListsOrder = profile.sidebar_lists_order;
     if(profile.default_smart_list_order && profile.default_smart_list_order.length) state.defaultSmartListOrder = profile.default_smart_list_order;
     try{ u.notesList = await fetchPersonalNotes(profile.id); }
